@@ -1,0 +1,42 @@
+{
+  "note": "镜头手感：死区内走位背景不动，出框后指数阻尼跟随；朝向前瞻 200px；Boss 演出按档位变焦。所有数值可调，代码不含硬编码镜头常量。",
+  "dead_zone_px": { "w": 360, "h": 200 },
+  "look_ahead_px": 200.0,
+  "follow_tau_s": 0.16,
+  "script_tau_s": 0.30,
+  "zoom_tau_s": 0.34,
+  "zone_blend_s": 0.2,
+  "zone_shake_px": 2.0,
+  "zone_shake_s": 0.15,
+  "zoom": {
+    "normal": 1.0,
+    "boss_entrance": 1.3,
+    "boss_combat": 0.88,
+    "boss_execution": 1.45,
+    "execution_hold_after_land_s": 0.9
+  },
+  "shake": {
+    "hit_amp_px": 5.0,
+    "hit_dur_s": 0.16,
+    "hit_rot_deg": 0.35,
+    "land_rot_deg": 0.6,
+    "max_amp_px": 22.0,
+    "max_rot_deg": 1.1,
+    "freq_x": 31.0,
+    "freq_y": 23.0,
+    "freq_rot": 17.0,
+    "overscan": 1.06
+  },
+  "explosion_shake": {
+    "note": "炸弹爆炸专用震动：幅度/频率/时长全部可调；animation 结束后由 Camera.tick 自动归零回正。freq 单位 Hz，rot_deg 单位度。",
+    "amp_px": 14.0,
+    "dur_s": 0.26,
+    "rot_deg": 0.8,
+    "freq_x": 43.0,
+    "freq_y": 29.0,
+    "freq_rot": 21.0
+  },
+  "sfx": {
+    "hit_pitch_range": 0.1
+  }
+}

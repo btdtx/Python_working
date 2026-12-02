@@ -1,0 +1,85 @@
+{
+  "note": "手感参数（M0 可实时调节）。数值来自详细设计文档 3_core_gameplay.game_feel_parameters 与动作系统。",
+  "motion": {
+    "acceleration_per_s2": 30.0,
+    "max_speed": 8.0,
+    "friction_per_s2": 40.0,
+    "gravity_per_s2": 42.0,
+    "jump_height_units": 3.2,
+    "air_time_ms": 520,
+    "second_jump_ratio": 0.8,
+    "dash_speed": 14.0,
+    "dash_duration_ms": 250,
+    "dash_cooldown_s": 0.25,
+    "dash_invincible_ms": 200,
+    "slide_duration_ms": 400,
+    "climb_speed": 4.2,
+    "ladder_jump_ratio": 0.85
+  },
+  "assist": {
+    "jump_buffer_ms": 120,
+    "coyote_ms": 100,
+    "hurt_invincible_ms": 800,
+    "hitstop_min_ms": 40,
+    "hitstop_good_ms": 70,
+    "hitstop_max_ms": 100,
+    "hitstop_finisher_ms": 120,
+    "camera_lookahead_ratio": 0.35,
+    "run_frame_dist": 0.30,
+    "cancel_window_pct": 40
+  },
+  "combat": {
+    "player_hp": 100,
+    "parry_window_ms": 100,
+    "parry_stun_ms": 1200,
+    "parry_energy_gain": 25,
+    "passive_regen_pct_per_s": 0.01,
+    "parry_fail_penalty_f": 12,
+    "hit_count_reset_s": 2.0,
+    "fireball_launch_vx": 6.0,
+    "fireball_launch_vy": 7.0,
+    "note": "火球命中玩家：立即伤害并把玩家沿弹道方向击飞（水平 6、上抛 7 单位/秒），上抛高度约 0.58 单位"
+  },
+  "enemy": {
+    "sight_units": 8.0,
+    "sight_height_units": 3.0,
+    "chase_speed": 2.4,
+    "attack_range_units": 1.9,
+    "launch_h_units": 3.8,
+    "launch_v_units": 13.0,
+    "launch_gravity": 32.0,
+    "land_damage_ratio": 0.02,
+    "land_shake_px": 7.0,
+    "land_shake_s": 0.25,
+    "note": "蹲姿攻击击飞：抛物线 v0=13、g=32 → 顶点约 2.64 单位（约 1.5 倍角色身高）、滞空约 0.81 秒；落地全屏震动 7px 0.25 秒，并造成该小怪最大生命 2% 伤害。仅小怪可被击飞，Boss 与精英怪免疫"
+  },
+  "judgement": {
+    "perfect_ms": 40,
+    "good_ms": 200,
+    "assist_window_ms": 120,
+    "mobile_extra_ms": 20,
+    "anchor": "keydown",
+    "anchor_options": ["keydown", "active_frame"],
+    "user_offset_ms": 0
+  },
+  "anim": {
+    "atk_rate_jitter": 0.04,
+    "hitstop_jitter_ms": 8,
+    "note": "只抖表现层，不碰判定：每刀动画播放速率 ±4%（每一刀重新抽一次），命中顿帧时长 ±8ms。startup/active/recovery 的帧数、判定锚点、完美/合拍窗口一律固定，判定结果与抖动完全无关——踩拍必中的肌肉记忆不能被随机性破坏。想彻底关掉把两项都设为 0。"
+  },
+  "drum_energy": {
+    "gauge_max": 100.0,
+    "run_gain_per_s": 6.0,
+    "run_gain_speed_ref": 8.0,
+    "hit_gain": 3.0,
+    "decay_per_s": 2.0,
+    "decay_grace_s": 3.0,
+    "finisher_damage": 200,
+    "finisher_aoe_radius": 6.0,
+    "finisher_duration_ms": 2000,
+    "finisher_invincible_ms": 1200,
+    "finisher_speed": 14.0,
+    "finisher_speed_ms": 5000,
+    "streak_required": 0
+  }
+}
