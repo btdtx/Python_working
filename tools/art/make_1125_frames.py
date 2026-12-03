@@ -24,6 +24,8 @@ import sys
 import numpy as np
 from PIL import Image
 
+from source_utils import find_source
+
 # 本脚本位于 tools/art/，仓库根在上两级
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SRC = os.path.join(ROOT, "art-source", "11.25")
@@ -34,21 +36,21 @@ TARGET_HEIGHT = 149.0                            # 待机帧目标高度（与 r
 REFERENCE_SRC_H = 1534.0                         # 待机源 bbox 高度（定标基准）
 SCALE = TARGET_HEIGHT / REFERENCE_SRC_H
 
-# (源文件, 输出名)
+# (源文件名无后缀——实际格式由 find_source 解析（.webp/.png）, 输出名)
 JOBS = [
-    ("待机帧（右1）.png", "idle_r_0.png"),
-    ("待机帧（右2）.png", "idle_r_1.png"),
-    ("待机帧(右3).png", "idle_r_2.png"),
-    ("待机帧(右4).png", "idle_r_3.png"),
-    ("待机帧（左1）.png", "idle_l_0.png"),
-    ("待机帧（左2）.png", "idle_l_1.png"),
-    ("待机帧(左3).png", "idle_l_2.png"),
-    ("待机帧(左4).png", "idle_l_3.png"),
-    ("下蹲帧（右1）.png", "crouch_r.png"),
-    ("下蹲帧（左1).png", "crouch_l.png"),
-    ("蹲姿攻击1.png", "crouch_atk_0.png"),
-    ("蹲姿攻击2.png", "crouch_atk_1.png"),
-    ("蹲姿攻击3.png", "crouch_atk_2.png"),
+    ("待机帧（右1）", "idle_r_0.png"),
+    ("待机帧（右2）", "idle_r_1.png"),
+    ("待机帧(右3)", "idle_r_2.png"),
+    ("待机帧(右4)", "idle_r_3.png"),
+    ("待机帧（左1）", "idle_l_0.png"),
+    ("待机帧（左2）", "idle_l_1.png"),
+    ("待机帧(左3)", "idle_l_2.png"),
+    ("待机帧(左4)", "idle_l_3.png"),
+    ("下蹲帧（右1）", "crouch_r.png"),
+    ("下蹲帧（左1)", "crouch_l.png"),
+    ("蹲姿攻击1", "crouch_atk_0.png"),
+    ("蹲姿攻击2", "crouch_atk_1.png"),
+    ("蹲姿攻击3", "crouch_atk_2.png"),
 ]
 
 
@@ -126,14 +128,12 @@ def main() -> None:
     os.makedirs(DST, exist_ok=True)
     made: list[dict] = []
     for src_name, out_name in JOBS:
-        src = os.path.join(SRC, src_name)
-        if not os.path.exists(src):
-            raise FileNotFoundError(src)
+        src = find_source(SRC, src_name)
         crop = cutout(Image.open(src))
         frame = make_frame(crop)
         frame.save(os.path.join(DST, out_name))
         made.append({
-            "source": f"11.25/{src_name}",
+            "source": f"11.25/{src_name}{os.path.splitext(src)[1]}",
             "output": f"characters/player/{out_name}",
             "category": "player",
             "native_size": [crop.width, crop.height],

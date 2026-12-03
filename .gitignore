@@ -31,25 +31,23 @@ tools/node_modules/
 node_modules/
 
 # ---------- Python 虚拟环境 ----------
-.venv/
-venv/
-**/.venv/
+# .venv/ 已按用户要求入库（Windows 平台 Python 3.13 环境约 86MB）
 
 # ---------- WorkBuddy 工作记忆 ----------
 .workbuddy/
 
-# ---------- 原始素材包（约 376 MB，本地保存，不入库）----------
-# 原始 AI 素材包（品红底，需处理），与 drumbeat-m0/assets/ 的成品并存。
-# 体积过大不进仓库，协作时另行分发；处理规则见 README「美术素材 → 抠图规则」。
-art-source/
+# ---------- 原始素材包 ----------
+# art-source/ 已按用户要求入库：PNG 已无损转换为 WebP（约 376MB → 204MB，
+# 逐像素校验零差异），转换脚本 tools/convert_art_to_webp.py。
+# 历史备份与压缩包仍不入库。
+art-source/*_backup_*/
+art-source/*.zip
 
 # ---------- 汇报成品（约 95 MB，本地保存，不入库）----------
 docs/汇报/*.pptx
 docs/汇报/*.docx
 
 # ---------- 素材临时备份与打包 ----------
-art-source/*_backup_*/
-art-source/*.zip
 drumbeat-m0/assets.bak/
 
 # ---------- Trae 内部产物 ----------

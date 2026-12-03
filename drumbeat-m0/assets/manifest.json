@@ -625,286 +625,6 @@
       "state": "lose"
     },
     {
-      "source": "11.25/待机帧（右1）.png",
-      "output": "characters/player/idle_r_0.png",
-      "category": "player",
-      "native_size": [
-        636,
-        1535
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "idle_r_0"
-    },
-    {
-      "source": "11.25/待机帧（右2）.png",
-      "output": "characters/player/idle_r_1.png",
-      "category": "player",
-      "native_size": [
-        656,
-        1550
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "idle_r_1"
-    },
-    {
-      "source": "11.25/待机帧(右3).png",
-      "output": "characters/player/idle_r_2.png",
-      "category": "player",
-      "native_size": [
-        630,
-        1538
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "idle_r_2"
-    },
-    {
-      "source": "11.25/待机帧(右4).png",
-      "output": "characters/player/idle_r_3.png",
-      "category": "player",
-      "native_size": [
-        580,
-        1531
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "idle_r_3"
-    },
-    {
-      "source": "11.25/待机帧（左1）.png",
-      "output": "characters/player/idle_l_0.png",
-      "category": "player",
-      "native_size": [
-        636,
-        1535
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "idle_l_0"
-    },
-    {
-      "source": "11.25/待机帧（左2）.png",
-      "output": "characters/player/idle_l_1.png",
-      "category": "player",
-      "native_size": [
-        656,
-        1550
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "idle_l_1"
-    },
-    {
-      "source": "11.25/待机帧(左3).png",
-      "output": "characters/player/idle_l_2.png",
-      "category": "player",
-      "native_size": [
-        630,
-        1538
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "idle_l_2"
-    },
-    {
-      "source": "11.25/待机帧(左4).png",
-      "output": "characters/player/idle_l_3.png",
-      "category": "player",
-      "native_size": [
-        580,
-        1531
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "idle_l_3"
-    },
-    {
-      "source": "11.25/下蹲帧（右1）.png",
-      "output": "characters/player/crouch_r.png",
-      "category": "player",
-      "native_size": [
-        736,
-        1496
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "crouch_r"
-    },
-    {
-      "source": "11.25/下蹲帧（左1).png",
-      "output": "characters/player/crouch_l.png",
-      "category": "player",
-      "native_size": [
-        736,
-        1496
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "crouch_l"
-    },
-    {
-      "source": "11.25/蹲姿攻击1.png",
-      "output": "characters/player/crouch_atk_0.png",
-      "category": "player",
-      "native_size": [
-        1029,
-        1514
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "crouch_atk_0"
-    },
-    {
-      "source": "11.25/蹲姿攻击2.png",
-      "output": "characters/player/crouch_atk_1.png",
-      "category": "player",
-      "native_size": [
-        1165,
-        1363
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "crouch_atk_1"
-    },
-    {
-      "source": "11.25/蹲姿攻击3.png",
-      "output": "characters/player/crouch_atk_2.png",
-      "category": "player",
-      "native_size": [
-        1193,
-        1337
-      ],
-      "final_size": [
-        176,
-        176
-      ],
-      "state": "crouch_atk_2"
-    },
-    {
-      "source": "陷阱/普通地刺/常规地刺陷阱.jpeg",
-      "output": "environment/spike.png",
-      "category": "environment",
-      "native_size": [
-        1306,
-        810
-      ],
-      "final_size": [
-        220,
-        136
-      ],
-      "state": "spike"
-    },
-    {
-      "source": "陷阱/炸弹/炸弹爆炸1.png",
-      "output": "environment/bomb_0.png",
-      "category": "environment",
-      "native_size": [
-        784,
-        1084
-      ],
-      "final_size": [
-        256,
-        354
-      ],
-      "state": "bomb_0"
-    },
-    {
-      "source": "陷阱/炸弹/炸弹爆炸2.png",
-      "output": "environment/bomb_1.png",
-      "category": "environment",
-      "native_size": [
-        818,
-        1106
-      ],
-      "final_size": [
-        256,
-        346
-      ],
-      "state": "bomb_1"
-    },
-    {
-      "source": "陷阱/炸弹/炸弹爆炸3.png",
-      "output": "environment/bomb_2.png",
-      "category": "environment",
-      "native_size": [
-        1310,
-        1116
-      ],
-      "final_size": [
-        256,
-        218
-      ],
-      "state": "bomb_2"
-    },
-    {
-      "source": "陷阱/炸弹/炸弹爆炸4.png",
-      "output": "environment/bomb_3.png",
-      "category": "environment",
-      "native_size": [
-        1171,
-        1024
-      ],
-      "final_size": [
-        256,
-        224
-      ],
-      "state": "bomb_3"
-    },
-    {
-      "source": "陷阱/炸弹/炸弹爆炸5.png",
-      "output": "environment/bomb_4.png",
-      "category": "environment",
-      "native_size": [
-        776,
-        1045
-      ],
-      "final_size": [
-        256,
-        345
-      ],
-      "state": "bomb_4"
-    },
-    {
-      "source": "路障/石墙.jpeg",
-      "output": "environment/stone_wall.png",
-      "category": "environment",
-      "native_size": [
-        1829,
-        572
-      ],
-      "final_size": [
-        256,
-        80
-      ],
-      "state": "stone_wall"
-    },
-    {
       "source": "runing/runing_right/01.png",
       "output": "characters/player/run_r_0.png",
       "category": "player",
@@ -2631,6 +2351,286 @@
       "state": "atk",
       "facing": "left",
       "frame": 59
+    },
+    {
+      "source": "11.25/待机帧（右1）.webp",
+      "output": "characters/player/idle_r_0.png",
+      "category": "player",
+      "native_size": [
+        636,
+        1535
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "idle_r_0"
+    },
+    {
+      "source": "11.25/待机帧（右2）.webp",
+      "output": "characters/player/idle_r_1.png",
+      "category": "player",
+      "native_size": [
+        656,
+        1550
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "idle_r_1"
+    },
+    {
+      "source": "11.25/待机帧(右3).webp",
+      "output": "characters/player/idle_r_2.png",
+      "category": "player",
+      "native_size": [
+        630,
+        1538
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "idle_r_2"
+    },
+    {
+      "source": "11.25/待机帧(右4).webp",
+      "output": "characters/player/idle_r_3.png",
+      "category": "player",
+      "native_size": [
+        580,
+        1531
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "idle_r_3"
+    },
+    {
+      "source": "11.25/待机帧（左1）.webp",
+      "output": "characters/player/idle_l_0.png",
+      "category": "player",
+      "native_size": [
+        636,
+        1535
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "idle_l_0"
+    },
+    {
+      "source": "11.25/待机帧（左2）.webp",
+      "output": "characters/player/idle_l_1.png",
+      "category": "player",
+      "native_size": [
+        656,
+        1550
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "idle_l_1"
+    },
+    {
+      "source": "11.25/待机帧(左3).webp",
+      "output": "characters/player/idle_l_2.png",
+      "category": "player",
+      "native_size": [
+        630,
+        1538
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "idle_l_2"
+    },
+    {
+      "source": "11.25/待机帧(左4).webp",
+      "output": "characters/player/idle_l_3.png",
+      "category": "player",
+      "native_size": [
+        580,
+        1531
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "idle_l_3"
+    },
+    {
+      "source": "11.25/下蹲帧（右1）.webp",
+      "output": "characters/player/crouch_r.png",
+      "category": "player",
+      "native_size": [
+        736,
+        1496
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "crouch_r"
+    },
+    {
+      "source": "11.25/下蹲帧（左1).webp",
+      "output": "characters/player/crouch_l.png",
+      "category": "player",
+      "native_size": [
+        736,
+        1496
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "crouch_l"
+    },
+    {
+      "source": "11.25/蹲姿攻击1.webp",
+      "output": "characters/player/crouch_atk_0.png",
+      "category": "player",
+      "native_size": [
+        1029,
+        1514
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "crouch_atk_0"
+    },
+    {
+      "source": "11.25/蹲姿攻击2.webp",
+      "output": "characters/player/crouch_atk_1.png",
+      "category": "player",
+      "native_size": [
+        1165,
+        1363
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "crouch_atk_1"
+    },
+    {
+      "source": "11.25/蹲姿攻击3.webp",
+      "output": "characters/player/crouch_atk_2.png",
+      "category": "player",
+      "native_size": [
+        1193,
+        1337
+      ],
+      "final_size": [
+        176,
+        176
+      ],
+      "state": "crouch_atk_2"
+    },
+    {
+      "source": "陷阱/普通地刺/常规地刺陷阱.jpeg",
+      "output": "environment/spike.png",
+      "category": "environment",
+      "native_size": [
+        1306,
+        810
+      ],
+      "final_size": [
+        220,
+        136
+      ],
+      "state": "spike"
+    },
+    {
+      "source": "陷阱/炸弹/炸弹爆炸1.webp",
+      "output": "environment/bomb_0.png",
+      "category": "environment",
+      "native_size": [
+        784,
+        1084
+      ],
+      "final_size": [
+        256,
+        354
+      ],
+      "state": "bomb_0"
+    },
+    {
+      "source": "陷阱/炸弹/炸弹爆炸2.webp",
+      "output": "environment/bomb_1.png",
+      "category": "environment",
+      "native_size": [
+        818,
+        1106
+      ],
+      "final_size": [
+        256,
+        346
+      ],
+      "state": "bomb_1"
+    },
+    {
+      "source": "陷阱/炸弹/炸弹爆炸3.webp",
+      "output": "environment/bomb_2.png",
+      "category": "environment",
+      "native_size": [
+        1310,
+        1116
+      ],
+      "final_size": [
+        256,
+        218
+      ],
+      "state": "bomb_2"
+    },
+    {
+      "source": "陷阱/炸弹/炸弹爆炸4.webp",
+      "output": "environment/bomb_3.png",
+      "category": "environment",
+      "native_size": [
+        1171,
+        1024
+      ],
+      "final_size": [
+        256,
+        224
+      ],
+      "state": "bomb_3"
+    },
+    {
+      "source": "陷阱/炸弹/炸弹爆炸5.webp",
+      "output": "environment/bomb_4.png",
+      "category": "environment",
+      "native_size": [
+        776,
+        1045
+      ],
+      "final_size": [
+        256,
+        345
+      ],
+      "state": "bomb_4"
+    },
+    {
+      "source": "路障/石墙.jpeg",
+      "output": "environment/stone_wall.png",
+      "category": "environment",
+      "native_size": [
+        1829,
+        572
+      ],
+      "final_size": [
+        256,
+        80
+      ],
+      "state": "stone_wall"
     }
   ]
 }

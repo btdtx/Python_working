@@ -25,19 +25,20 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 from make_1125_frames import _flood_background, cutout  # noqa: E402
+from source_utils import find_source  # noqa: E402
 
 DST = os.path.join(ROOT, "drumbeat-m0", "assets", "environment")
 MANIFEST = os.path.join(ROOT, "drumbeat-m0", "assets", "manifest.json")
 
-SPIKE_SRC = "art-source/陷阱/普通地刺/常规地刺陷阱.jpeg"
+SPIKE_SRC = "art-source/陷阱/普通地刺/常规地刺陷阱"      # 无后缀：由 find_source 解析实际格式
 BOMB_SRC = [
-    "art-source/陷阱/炸弹/炸弹爆炸1.png",
-    "art-source/陷阱/炸弹/炸弹爆炸2.png",
-    "art-source/陷阱/炸弹/炸弹爆炸3.png",
-    "art-source/陷阱/炸弹/炸弹爆炸4.png",
-    "art-source/陷阱/炸弹/炸弹爆炸5.png",
+    "art-source/陷阱/炸弹/炸弹爆炸1",
+    "art-source/陷阱/炸弹/炸弹爆炸2",
+    "art-source/陷阱/炸弹/炸弹爆炸3",
+    "art-source/陷阱/炸弹/炸弹爆炸4",
+    "art-source/陷阱/炸弹/炸弹爆炸5",
 ]
-STONE_SRC = "art-source/路障/石墙.jpeg"
+STONE_SRC = "art-source/路障/石墙"
 SPIKE_W = 220
 BOMB_W = 256
 STONE_W = 256
@@ -102,33 +103,36 @@ def main() -> None:
             print(f"removed legacy {os.path.basename(old)}")
 
     # 普通地刺单图
-    src = os.path.join(ROOT, SPIKE_SRC)
+    src = find_source(ROOT, SPIKE_SRC)
     crop = cutout(Image.open(src))
     img = save_frame(crop, os.path.join(DST, "spike.png"), SPIKE_W)
-    made.append({"source": SPIKE_SRC.replace("art-source/", ""), "output": "environment/spike.png",
+    made.append({"source": os.path.relpath(src, os.path.join(ROOT, "art-source")).replace("\\", "/"),
+                 "output": "environment/spike.png",
                  "category": "environment", "native_size": [crop.width, crop.height],
                  "final_size": [img.width, img.height], "state": "spike"})
-    print(f"{os.path.basename(SPIKE_SRC):24s} -> spike.png        {crop.size} -> {img.size}")
+    print(f"{os.path.basename(src):24s} -> spike.png        {crop.size} -> {img.size}")
 
     # 炸弹 5 帧
     for i, rel in enumerate(BOMB_SRC):
-        src = os.path.join(ROOT, rel)
+        src = find_source(ROOT, rel)
         crop = cutout_bomb(Image.open(src))
         out = f"bomb_{i}.png"
         img = save_frame(crop, os.path.join(DST, out), BOMB_W)
-        made.append({"source": rel.replace("art-source/", ""), "output": f"environment/{out}",
+        made.append({"source": os.path.relpath(src, os.path.join(ROOT, "art-source")).replace("\\", "/"),
+                     "output": f"environment/{out}",
                      "category": "environment", "native_size": [crop.width, crop.height],
                      "final_size": [img.width, img.height], "state": f"bomb_{i}"})
-        print(f"{os.path.basename(rel):24s} -> {out:14s} {crop.size} -> {img.size}")
+        print(f"{os.path.basename(src):24s} -> {out:14s} {crop.size} -> {img.size}")
 
     # 石墙
-    src = os.path.join(ROOT, STONE_SRC)
+    src = find_source(ROOT, STONE_SRC)
     crop = cutout(Image.open(src))
     img = save_frame(crop, os.path.join(DST, "stone_wall.png"), STONE_W)
-    made.append({"source": STONE_SRC.replace("art-source/", ""), "output": "environment/stone_wall.png",
+    made.append({"source": os.path.relpath(src, os.path.join(ROOT, "art-source")).replace("\\", "/"),
+                 "output": "environment/stone_wall.png",
                  "category": "environment", "native_size": [crop.width, crop.height],
                  "final_size": [img.width, img.height], "state": "stone_wall"})
-    print(f"{os.path.basename(STONE_SRC):24s} -> stone_wall.png   {crop.size} -> {img.size}")
+    print(f"{os.path.basename(src):24s} -> stone_wall.png   {crop.size} -> {img.size}")
 
     with open(MANIFEST, encoding="utf-8") as f:
         man = json.load(f)

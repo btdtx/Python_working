@@ -34,6 +34,7 @@ from PIL import Image
 
 from make_run_frames import cutout_run
 from make_1125_frames import _flood_background  # noqa: F401  确认依赖可用
+from source_utils import find_source
 
 # 本脚本位于 tools/art/，仓库根在上两级
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -54,9 +55,7 @@ EDGE_TOUCH_PX = 3
 def load_frames() -> list[tuple[Image.Image, np.ndarray, tuple[int, int, int, int]]]:
     out = []
     for i in range(FRAME_COUNT):
-        path = os.path.join(SRC, f"{i + 1:02d}.png")
-        if not os.path.exists(path):
-            raise FileNotFoundError(path)
+        path = find_source(SRC, f"{i + 1:02d}")
         img = Image.open(path).convert("RGBA")
         alpha = cutout_run(img)
         ys, xs = np.nonzero(alpha > 64)
@@ -136,7 +135,8 @@ def main() -> None:
         name = f"atk_{i:02d}.png"
         canvas.save(os.path.join(DST, name))
         made.append({
-            "source": f"hit/hitting_left/{i + 1:02d}.png",
+            "source": f"hit/hitting_left/{i + 1:02d}"
+                      + os.path.splitext(find_source(SRC, f"{i + 1:02d}"))[1],
             "output": f"characters/player/{name}",
             "category": "player",
             "native_size": [w, h],

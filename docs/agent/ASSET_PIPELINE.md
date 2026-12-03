@@ -20,7 +20,7 @@
 | 音频 | 无音频文件 | 0 | `synth.py` 运行时程序化合成锣鼓与反馈音 |
 | 动画 | 无动画文件 | 0 | 逐帧 PNG + `frame_data.json` 的 startup/active/recovery 时序；每招另用 `anim` 指定三段各自的源帧区间（攻击为 `atk_NN.png`） |
 | 资源清单 | `drumbeat-m0/assets/manifest.json` | JSON，95 条 | 素材处理元数据；含 48 条新跑帧（`state`=`run_r`/`run_l`、`facing`、`frame`）；运行时代码不读取 |
-| 原始素材 | `art-source/picture/` | 19 PNG + 7 JPEG，约 52.7 MB | 品红底原图，仅供离线重新抠图/分帧，不进运行时；整个 `art-source/` 已移出 git 跟踪 |
+| 原始素材 | `art-source/picture/` | 19 PNG + 7 JPEG，约 52.7 MB | 品红底原图，仅供离线重新抠图/分帧，不进运行时；`art-source/` 已入库（PNG 已无损转 WebP，tools/convert_art_to_webp.py） |
 | 预览图 | `drumbeat-m0/assets/_preview_*.png` | PNG × 3 | 素材合成预览，不被代码引用 |
 | 文档物料 | `docs/screenshots/`、`docs/汇报/` | PNG、PPTX（约 99.6 MB） | 仅文档展示，不参与游戏运行；汇报 PPT 已移出 git 跟踪 |
 
@@ -86,7 +86,7 @@
 | `drumbeat-m0/assets/ui/*.png` | PNG × 3 | `assets.py:46` `UI_FILES`；结算界面尚未接入（见《项目进度》） |
 | `drumbeat-m0/assets/_preview_*.png` | PNG × 3 | 无代码引用，素材预览图 |
 | `drumbeat-m0/assets/manifest.json` | JSON，约 12 KB | 无代码引用，素材元数据 |
-| `art-source/picture/*` | 19 PNG + 7 JPEG，约 52.7 MB | 离线素材源，不进运行时也不入库；仓库内无 `build_assets.py` |
+| `art-source/picture/*` | 19 PNG + 7 JPEG，约 52.7 MB | 离线素材源，不进运行时；已随仓库入库（无损 WebP）；仓库内无 `build_assets.py` |
 | `docs/screenshots/*.png` | PNG × 3 | README 展示 |
 | `docs/汇报/*.pptx` | PPTX × 1，约 99.6 MB | 项目汇报，不参与构建，不入库 |
 | 音频 / 模型 / 场景 / Prefab / 蓝图 | 0 | 无 |

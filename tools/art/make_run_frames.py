@@ -30,6 +30,7 @@ import numpy as np
 from PIL import Image
 
 from make_1125_frames import _flood_background
+from source_utils import find_source
 
 # 本脚本位于 tools/art/，仓库根在上两级
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -79,9 +80,7 @@ def collect(side_dir: str) -> list[tuple[Image.Image, np.ndarray, tuple[int, int
     """读入该朝向前 24 帧，返回 (原图, alpha, 该帧非透明 bbox)。"""
     out = []
     for i in range(1, FRAMES_PER_SIDE + 1):
-        path = os.path.join(SRC, side_dir, f"{i:02d}.png")
-        if not os.path.exists(path):
-            raise FileNotFoundError(path)
+        path = find_source(SRC, side_dir, f"{i:02d}")
         img = Image.open(path).convert("RGBA")
         alpha = cutout_run(img)
         ys, xs = np.nonzero(alpha > 64)
@@ -136,7 +135,8 @@ def main() -> None:
         name = f"{prefix}_{i}.png"
         canvas.save(os.path.join(DST, name))
         made.append({
-            "source": f"runing/{'runing_right' if facing == 'right' else 'runing_left'}/{i + 1:02d}.png",
+            "source": f"runing/{'runing_right' if facing == 'right' else 'runing_left'}/{i + 1:02d}"
+                      + os.path.splitext(find_source(SRC, side_dir, f"{i + 1:02d}"))[1],
             "output": f"characters/player/{name}",
             "category": "player",
             "native_size": [w, h],
