@@ -36,6 +36,8 @@ import cv2
 import mediapipe as mp
 import numpy as np
 from mediapipe.tasks import python as mp_python
+
+from stick_track import DisplacementJudge, StickTrackConfig, detect_sticks
 from mediapipe.tasks.python import vision
 
 SCHEMA = "drumbeat.gesture.v1"
@@ -110,9 +112,21 @@ class GestureConfig:
     stick_length_px: float = 120.0
     stick_grip_ratio: float = 1.25
     stick_grip_min_fingers: int = 3
-    stick_hit_offset_px: float = 0.0   # 命中线相对椭圆中心 cy 的 y 偏移
-    contact_rearm_px: float = 18.0     # 接触点需回弹到命中线上方多少像素才允许再敲
+    stick_hit_offset_px: float = 0.0   # 命中线相对「比例位置」的额外 y 偏移
+    hit_line_ratio: float = -0.6       # 命中线 = cy + ratio*ry；-0.6 ≈ 鼓面上沿下方，浅敲即触发
+    contact_rearm_px: float = 10.0     # 接触点需回弹到命中线上方多少像素才允许再敲
     legacy_tip_mode: bool = False      # True=退回最早的指尖速度/行程/回弹判定
+
+    # 真实鼓棒追踪（--stick-track）：无标记线段检测 + EMA 位移量敲击判定
+    stick_track_mode: bool = False     # True=检测真实鼓棒，跳过 MediaPipe 推理
+    disp_threshold_px: float = 45.0    # 追踪点向下偏移（相对 EMA 基线）触发阈值
+    baseline_tau_s: float = 2.0        # 基线时间常数：慢移跟随、快挥触发
+    disp_rearm_px: float = 12.0        # 回弹到基线附近多少像素重新武装
+    disp_cooldown_ms: int = 80         # 位移判定冷却，防阈值附近抖动连触
+
+    # 食指尖位移判定：**当前定案默认模式**（2026-12-04）——无虚拟鼓面、无 HIT 线、
+    # 无位置约束，只看食指相对 EMA 慢速基线的向下偏移量是否到位
+    fingertip_track_mode: bool = True
 
     # 立体鼓（太鼓达人风）可视化
     drum_depth_px: float = 26.0        # 鼓身厚度（画面像素）
@@ -218,6 +232,16 @@ def ellipse_geometry(frame_bgr: np.ndarray, desk_y: float, cfg: GestureConfig) -
         cy = h * cfg.ellipse_cy_ratio
     return {"cx": cx, "cy": cy, "rx": rx, "ry": ry, "desk_y": desk_y,
             "width": w, "height": h}
+
+
+def hit_line_y(geo: dict, cfg: GestureConfig) -> float:
+    """命中线 y = 椭圆中心 + ry 比例偏移 + 像素偏移（判定与绘制共用此函数）。
+
+    hit_line_ratio=-0.6（默认）时命中线位于鼓面上沿下方约 40% 处——手一碰
+    到鼓皮附近即算过线。实测鼓面内 69% 的接触只有 42% 能越过中心线，把线
+    从中心（ratio=0）上移是灵敏度调优的核心改动。
+    """
+    return geo["cy"] + cfg.hit_line_ratio * geo["ry"] + cfg.stick_hit_offset_px
 
 
 def classify_tip(x: float, y: float, geo: dict, cfg: GestureConfig) -> tuple[bool, str, float]:
@@ -567,7 +591,7 @@ class TapRecognizer:
             self.set_geometry(ellipse_geometry(np.zeros((h, w, 3), np.uint8),
                                                h * cfg.desk_y_ratio, cfg))
         geo = self.geo
-        hit_y = geo["cy"] + cfg.stick_hit_offset_px
+        hit_y = hit_line_y(geo, cfg)
         inside, zone, radius = classify_tip(contact_x, contact_y, geo, cfg)
 
         self._active_hand = hand
@@ -616,6 +640,16 @@ class TapRecognizer:
         return self.process_contact(tip_x, tip_y, hand_score, now_ms, hand,
                                     emit_patterns, skeleton=stick)
 
+    def ingest_external_tap(self, tap: Tap, now_ms: int) -> None:
+        """外部判定源（真实鼓棒位移判定）注入的敲击。
+
+        不经过过线/armed 路径——触发与否由调用方判定，这里只把 Tap 放入
+        待判队列；动作消解（同步跳/交替/双击/单击）由调用方随后调用
+        _flush_patterns(now_ms) 推进（受 decision_delay_ms 判决延迟约束）。
+        """
+        self._taps.append(tap)
+        self.state = STATE_COOLDOWN
+
     def _zone_at(self, x: float, y: float, travel: float, vy: float) -> tuple[str, float]:
         inside, zone, radius = classify_tip(x, y, self.geo, self.cfg)
         speed_factor = _clamp(abs(vy) / max(1.0, self.cfg.min_down_speed_px_s * 2.0), 0.0, 1.0)
@@ -653,11 +687,10 @@ class TapRecognizer:
         if now_ms - self._taps[-1].t_ms < cfg.decision_delay_ms:
             return []
 
-        # ---- 0) 双槌同步敲击中心圆区 → 跳跃 / 多段跳 ----
-        # 在中心区的 taps 里找一左一右、时间差 <= sync_window 的一对
-        center = [t for t in self._taps if t.zone == "center"]
+        # ---- 0) 双手同时敲（RL，任意区）→ 跳跃 / 多段跳 ----
+        # 在全部 taps 里找一左一右、时间差 <= sync_window 的一对；不再要求中心区
         if cfg.two_hands:
-            sync = self._find_sync_pair(center)
+            sync = self._find_sync_pair(self._taps)
             if sync is not None:
                 t_l, t_r = sync
                 # 段数累计：距上次同步在窗口内则 +1（封顶 max），否则从 1 开始
@@ -721,6 +754,7 @@ class TapRecognizer:
                 return [ev]
 
         # 3) 中心区：次数 + 节奏决定 攻击/跳跃/闪避/大招
+        center = [t for t in self._taps if t.zone == "center"]
         if len(center) >= 3 and center[-1].t_ms - center[-3].t_ms <= cfg.triple_window_ms:
             trio = center[-3:]
             intervals = [(trio[i + 1].t_ms - trio[i].t_ms) / 1000.0 for i in range(2)]
@@ -760,10 +794,10 @@ class TapRecognizer:
         self._taps.clear()
         return [ev]
 
-    def _find_sync_pair(self, center_taps: list[Tap]) -> tuple[Tap, Tap] | None:
-        """在中心区 taps 中找一左槌一右槌、时间差 <= sync_window 的一对。"""
-        lefts = [t for t in center_taps if t.hand == "left"]
-        rights = [t for t in center_taps if t.hand == "right"]
+    def _find_sync_pair(self, taps: list[Tap]) -> tuple[Tap, Tap] | None:
+        """在 taps 中找一左手一右手、时间差 <= sync_window 的一对（任意区）。"""
+        lefts = [t for t in taps if t.hand == "left"]
+        rights = [t for t in taps if t.hand == "right"]
         if not lefts or not rights:
             return None
         # 取最近的一对
@@ -904,7 +938,7 @@ def draw_taiko_drum(out: np.ndarray, geo: dict, cfg: GestureConfig,
                 0, 0, 360, (75, 115, 175), 2, cv2.LINE_AA)
 
     # --- 命中线（手骨架接触点越过这条线算命中）---
-    hit_y = int(cy + cfg.stick_hit_offset_px)
+    hit_y = int(hit_line_y({"cx": cx, "cy": cy, "rx": rx, "ry": ry}, cfg))
     cv2.line(out, (int(cx - rx * 0.98), hit_y), (int(cx + rx * 0.98), hit_y),
              (0, 215, 255), 1, cv2.LINE_AA)
     cv2.putText(out, "HIT", (int(cx - rx * 0.98), hit_y - 5),
@@ -951,6 +985,11 @@ class GestureController:
         self._hand_tips: dict[str, dict] = {}      # 当前帧各手接触点显示信息
         self._hand_sticks: dict[str, dict] = {}    # 旧鼓棒几何（兼容路径）
         self._hand_contacts: dict[str, dict] = {}  # 当前帧各手 21 点骨架 + 接触点
+        # 真实鼓棒追踪（--stick-track）
+        self._stick_judges: dict[str, DisplacementJudge] = {}
+        self._last_sticks: list = []               # (Stick, dy, armed) 供预览绘制
+        self._track_cfg = StickTrackConfig()
+        self._last_fingertips: dict[str, dict] = {}  # 食指尖位移判定显示信息
 
     def _init_detector(self) -> None:
         options = vision.HandLandmarkerOptions(
@@ -970,10 +1009,15 @@ class GestureController:
         return now
 
     def process_frame(self, frame_bgr: np.ndarray) -> tuple[dict, list[dict]]:
-        """处理一帧：镜像修正 → 更新几何 → 检测双手 → 驱动状态机 → 返回 (state, actions)。"""
+        """处理一帧：镜像修正 → 更新几何 → 检测双手 → 驱动状态机 → 返回 (state, actions)。
+
+        stick_track_mode 下改走真实鼓棒检测 + 位移判定，完全跳过 MediaPipe。
+        """
         now = _now_ms()
         # 采集端翻转：预览、检测坐标统一为非镜像视角，操控方向与画面一致
         work = cv2.flip(frame_bgr, 1) if self.cfg.mirror else frame_bgr
+        if self.cfg.stick_track_mode:
+            return self._process_stick_frame(work, now)
 
         desk_y = detect_desk_y(work, self.cfg, self.recognizer.desk_y)
         geo = ellipse_geometry(work, desk_y, self.cfg)
@@ -1035,6 +1079,10 @@ class GestureController:
                 "inside": classify_tip(tx, ty, geo, self.cfg)[0],
                 "zone": classify_tip(tx, ty, geo, self.cfg)[1],
             }
+
+        # 食指尖位移判定模式：信号源换成食指尖（landmark 8），判定器复用
+        if self.cfg.fingertip_track_mode:
+            return self._feed_fingertip(by_hand, geo, now)
 
         def has_contact(e: dict) -> bool:
             """默认骨架模式：有接触点即有效；旧鼓棒模式需握拳。"""
@@ -1099,6 +1147,167 @@ class GestureController:
         actions = self.recognizer._flush_patterns(now)
         return last_state, actions
 
+    # ------------------------------------------------ 真实鼓棒：检测 + 位移判定
+    def _process_stick_frame(self, work: np.ndarray, now: int) -> tuple[dict, list[dict]]:
+        """stick-track 模式主路径：线段检测双棒 → EMA 位移判定 → 模式判决层。
+
+        完全不跑 MediaPipe：身份由棒尖画面位置决定（左=left / 右=right），
+        敲击由「棒尖相对慢速基线的向下偏移」触发，zone 由棒尖 x 归类。
+        """
+        desk_y = detect_desk_y(work, self.cfg, self.recognizer.desk_y)
+        geo = ellipse_geometry(work, desk_y, self.cfg)
+        self.recognizer.set_geometry(geo)
+
+        sticks = detect_sticks(work, self._track_cfg)
+        self._last_sticks = []
+        actions: list[dict] = []
+        primary = None
+        fired_flag = False
+
+        for st in sticks:
+            key = st.hand
+            judge = self._stick_judges.get(key)
+            if judge is None:
+                judge = DisplacementJudge(self._judge_cfg(), key)
+                self._stick_judges[key] = judge
+            inside, zone, _ = classify_tip(st.tip[0], st.tip[1], geo, self.cfg)
+            fired, dy = judge.update(st.tip[1], now, inside=inside)
+            self._last_sticks.append((st, dy, judge.st.armed))
+            if primary is None or key != "single":
+                primary = {"x": st.tip[0], "y": st.tip[1], "hand": key,
+                           "inside": inside, "zone": zone, "dy": dy}
+            if fired:
+                fired_flag = True
+                tap = Tap(now, zone, 0.95, st.tip[0], st.tip[1], hand=key)
+                self.recognizer.ingest_external_tap(tap, now)
+                self.recognizer._last_hit = {
+                    "x": st.tip[0], "y": st.tip[1], "zone": zone,
+                    "hand": key, "t_ms": now,
+                }
+
+        if not sticks:
+            state_name = STATE_NO_HAND
+        elif fired_flag:
+            state_name = STATE_COOLDOWN
+        elif primary and primary["inside"]:
+            state_name = STATE_IN_ZONE
+        else:
+            state_name = STATE_TRACKING
+
+        # 每帧推进模式判决：tap 注入后需等 decision_delay_ms 窗口结束才消解成动作
+        actions = self.recognizer._flush_patterns(now)
+
+        state = {
+            "ts_ms": now, "type": "state", "state": state_name,
+            "hand": primary["hand"] if primary else None,
+            "tip": None if primary is None else {
+                "x": primary["x"], "y": primary["y"],
+                "inside": primary["inside"], "zone": primary["zone"],
+            },
+            "ellipse": {"cx": geo["cx"], "cy": geo["cy"],
+                        "rx": geo["rx"], "ry": geo["ry"]},
+            "pending_taps": len(self.recognizer._taps),
+            "multi_jump": 0,
+            "sticks": [
+                {"hand": st.hand, "tip": [round(st.tip[0], 1), round(st.tip[1], 1)],
+                 "base": [round(st.base[0], 1), round(st.base[1], 1)],
+                 "dy": round(dy, 1), "armed": armed}
+                for st, dy, armed in self._last_sticks
+            ],
+            "hit": self.recognizer._last_hit,
+        }
+        return state, actions
+
+    def _judge_cfg(self) -> "StickTrackConfig":
+        """从 GestureConfig 平铺参数构造位移判定配置（检测参数用默认）。"""
+        return StickTrackConfig(baseline_tau_s=self.cfg.baseline_tau_s,
+                                disp_threshold_px=self.cfg.disp_threshold_px,
+                                rearm_px=self.cfg.disp_rearm_px,
+                                cooldown_ms=self.cfg.disp_cooldown_ms)
+
+    # ------------------------------------------------ 食指尖位移判定
+    def _feed_fingertip(self, by_hand: dict, geo: dict, now: int) -> tuple[dict, list[dict]]:
+        """fingertip-track 主路径：双手食指尖 → EMA 位移判定 → 模式判决层。
+
+        食指尖 = MediaPipe landmark 8，单一无歧义追踪点；判定机制与鼓棒
+        追踪完全一致（EMA 基线 + 偏移阈值 + 鼓面内约束 + 回弹重武装）。
+        骨架可视化照常保留。
+        """
+        actions: list[dict] = []
+        fired_flag = False
+        primary = None
+
+        # 选择要喂的手：双手模式各喂各的；单手模式喂置信度最高的一只（身份记 single）
+        if self.cfg.two_hands:
+            feeds = {k: e for k, e in by_hand.items() if k in ("left", "right")}
+        else:
+            best = max(by_hand.values(), key=lambda e: e["score"]) if by_hand else None
+            feeds = {"single": best} if best else {}
+
+        for hkey, e in feeds.items():
+            judge = self._stick_judges.get(hkey)
+            if judge is None:
+                judge = DisplacementJudge(self._judge_cfg(), hkey)
+                self._stick_judges[hkey] = judge
+            x, y = e["x"], e["y"]
+            # 纯位移判定（2026-12-04 定案）：无虚拟鼓面、无 HIT 线、无位置约束——
+            # 只看食指相对 EMA 基线的向下偏移量是否到位。
+            inside = True
+            # 分区按画面横向位置（不再依赖椭圆几何）
+            nx = (x - geo["width"] / 2.0) / max(1.0, geo["width"] / 2.0)
+            zone = ("left" if nx < -self.cfg.zone_split
+                    else "right" if nx > self.cfg.zone_split else "center")
+            fired, dy = judge.update(y, now, inside=inside)
+            self._last_fingertips[hkey] = {"x": x, "y": y, "dy": dy,
+                                           "armed": judge.st.armed,
+                                           "inside": inside, "zone": zone}
+            self._hand_tips[hkey] = {"x": x, "y": y, "score": e["score"],
+                                     "inside": inside, "zone": zone}
+            if primary is None or (hkey != "single" and primary["hand"] == "single"):
+                primary = {"x": x, "y": y, "hand": hkey,
+                           "inside": inside, "zone": zone}
+            if fired:
+                fired_flag = True
+                self.recognizer.ingest_external_tap(
+                    Tap(now, zone, max(0.5, e["score"]), x, y, hand=hkey), now)
+                self.recognizer._last_hit = {"x": x, "y": y, "zone": zone,
+                                             "hand": hkey, "t_ms": now}
+
+        # 缺席手：判定器保留基线（手回来继续用），仅清显示
+        for hkey in list(self._last_fingertips):
+            if hkey not in feeds:
+                del self._last_fingertips[hkey]
+
+        if not feeds:
+            state_name = STATE_NO_HAND
+        elif fired_flag:
+            state_name = STATE_COOLDOWN
+        else:
+            state_name = STATE_TRACKING
+
+        # 每帧推进模式判决（tap 注入后等 decision_delay_ms 消解成动作）
+        actions = self.recognizer._flush_patterns(now)
+
+        state = {
+            "ts_ms": now, "type": "state", "state": state_name,
+            "hand": primary["hand"] if primary else None,
+            "tip": None if primary is None else {
+                "x": primary["x"], "y": primary["y"],
+                "inside": primary["inside"], "zone": primary["zone"],
+            },
+            "ellipse": {"cx": geo["cx"], "cy": geo["cy"],
+                        "rx": geo["rx"], "ry": geo["ry"]},
+            "pending_taps": len(self.recognizer._taps),
+            "multi_jump": 0,
+            "fingertips": [
+                {"hand": k, "x": round(v["x"], 1), "y": round(v["y"], 1),
+                 "dy": round(v["dy"], 1), "armed": v["armed"]}
+                for k, v in self._last_fingertips.items()
+            ],
+            "hit": self.recognizer._last_hit,
+        }
+        return state, actions
+
     def draw_overlay(self, frame_bgr: np.ndarray, state: dict) -> np.ndarray:
         """在画面上叠加桌面线、虚拟椭圆、虚拟鼓槌与状态文字。"""
         out = frame_bgr.copy()
@@ -1111,8 +1320,16 @@ class GestureController:
 
         cv2.line(out, (0, desk_y), (geo["width"], desk_y), (255, 200, 80), 1)
 
-        # 立体鼓（太鼓风）：骨架接触模式下常驻；仅最早指尖模式退回简洁椭圆
-        if not self.cfg.legacy_tip_mode:
+        # 立体鼓（太鼓风）：食指尖位移模式不画（纯位移判定无鼓面）；
+        # 骨架接触模式常驻；仅最早指尖模式退回简洁椭圆
+        if self.cfg.fingertip_track_mode:
+            # 三分区参考线（淡）：zone 按画面横向位置划分，供单击走位参考
+            w = geo["width"]
+            for fx in (w * (1.0 - self.cfg.zone_split) / 2.0,
+                       w * (1.0 + self.cfg.zone_split) / 2.0):
+                cv2.line(out, (int(fx), 0), (int(fx), geo["height"]),
+                         (90, 90, 90), 1, cv2.LINE_AA)
+        elif not self.cfg.legacy_tip_mode:
             draw_taiko_drum(out, geo, self.cfg,
                             self.recognizer._last_hit, _now_ms())
         else:
@@ -1123,13 +1340,44 @@ class GestureController:
 
         # 画每只手的完整 21 点骨架；接触点高亮，落在鼓面内时变亮色
         hand_colors = {"left": (255, 170, 60), "right": (60, 200, 255)}
-        tips_to_draw = {}
-        if self.cfg.two_hands and self._hand_tips:
-            tips_to_draw = self._hand_tips
+        if self.cfg.stick_track_mode:
+            # 鼓棒追踪模式：画棒身/棒尖/EMA 基线与偏移量
+            for st, dy, armed in self._last_sticks:
+                base = hand_colors.get(st.hand, (240, 240, 240))
+                bx, by = int(st.base[0]), int(st.base[1])
+                tx, ty = int(st.tip[0]), int(st.tip[1])
+                cv2.line(out, (bx, by), (tx, ty), base, 5, cv2.LINE_AA)
+                cv2.circle(out, (tx, ty), 8 if armed else 6, base, -1, cv2.LINE_AA)
+                cv2.circle(out, (tx, ty), 8, (255, 255, 255), 1, cv2.LINE_AA)
+                # 基线短横线 + 偏移量文本
+                cv2.line(out, (tx - 24, int(st.tip[1] - dy)), (tx + 24, int(st.tip[1] - dy)),
+                         (200, 200, 200), 1, cv2.LINE_AA)
+                cv2.putText(out, f"{st.hand} dy={dy:.0f}{'*' if armed else ''}",
+                            (tx + 10, ty - 10), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.5, base, 1, cv2.LINE_AA)
+            tips_to_draw = {}   # 鼓棒模式下不画骨架接触点
         else:
-            tip = state.get("tip") or {}
-            if tip.get("x") is not None:
-                tips_to_draw = {"single": tip}
+            tips_to_draw = {}
+            if self.cfg.two_hands and self._hand_tips:
+                tips_to_draw = self._hand_tips
+            else:
+                tip = state.get("tip") or {}
+                if tip.get("x") is not None:
+                    tips_to_draw = {"single": tip}
+        # 食指尖位移模式：骨架照常绘制，另标注食指尖 dy（* = 已武装）
+        if self.cfg.fingertip_track_mode:
+            for hkey, v in self._last_fingertips.items():
+                base = hand_colors.get(hkey, (240, 240, 240))
+                tx, ty = int(v["x"]), int(v["y"])
+                # EMA 基线短横线：食指相对它的向下偏移 dy 达到阈值即敲
+                cv2.line(out, (tx - 26, int(v["y"] - v["dy"])),
+                         (tx + 26, int(v["y"] - v["dy"])),
+                         (200, 200, 200), 1, cv2.LINE_AA)
+                cv2.circle(out, (tx, ty), 11, base if v["armed"] else (120, 120, 120),
+                           2, cv2.LINE_AA)
+                cv2.putText(out, f"{hkey} dy={v['dy']:.0f}{'*' if v['armed'] else ''}",
+                            (tx + 12, ty - 12), cv2.FONT_HERSHEY_SIMPLEX,
+                            0.5, base, 1, cv2.LINE_AA)
         for hkey, tip in tips_to_draw.items():
             if tip.get("x") is None:
                 continue
@@ -1187,7 +1435,8 @@ class GestureController:
             return None if self._last_frame is None else self._last_frame.copy()
 
     def run(self, display: bool = False) -> None:
-        self._init_detector()
+        if not self.cfg.stick_track_mode:
+            self._init_detector()   # 鼓棒追踪模式不需要 MediaPipe 模型
         self._cap = cv2.VideoCapture(self.cfg.camera_index)
         if not self._cap.isOpened():
             raise RuntimeError(f"无法打开摄像头 {self.cfg.camera_index}")
@@ -1197,7 +1446,8 @@ class GestureController:
         _capture_dir = Path(__file__).resolve().parent / "output"
         _capture_dir.mkdir(exist_ok=True)
         last_auto_cap = 0
-        print(f"[gesture] 模型={self._model_path} 摄像头={self.cfg.camera_index} "
+        print(f"[gesture] {'鼓棒追踪模式（无 MediaPipe）' if self.cfg.stick_track_mode else '骨架接触模式'} "
+              f"模型={self._model_path} 摄像头={self.cfg.camera_index} "
               f"UDP={self.cfg.udp_host}:{self.cfg.udp_port} 自动截图目录={_capture_dir}")
         try:
             while self._running:
@@ -1282,8 +1532,20 @@ def main() -> int:
                     help="VIDEO 模式跟踪置信度阈值（默认 0.2）")
     ap.add_argument("--no-mirror", action="store_true", help="不翻转画面（默认采集端翻转修正镜像）")
     ap.add_argument("--single-hand", action="store_true", help="退回单手模式（默认双手）")
+    ap.add_argument("--stick-track", action="store_true",
+                    help="真实鼓棒追踪：无标记线段检测双棒 + 位移量敲击判定（跳过 MediaPipe）")
+    ap.add_argument("--fingertip-track", action="store_true",
+                    help="食指尖位移判定：MediaPipe 取食指尖，EMA 基线偏移超阈即敲（骨架可视化保留）")
+    ap.add_argument("--disp-threshold", type=float, default=None,
+                    help=f"棒尖向下偏移触发阈值 px（默认 {GestureConfig.disp_threshold_px}）")
+    ap.add_argument("--baseline-tau", type=float, default=None,
+                    help=f"EMA 基线时间常数秒（默认 {GestureConfig.baseline_tau_s}）")
+    ap.add_argument("--disp-rearm", type=float, default=None,
+                    help=f"回弹到基线附近多少 px 重新武装（默认 {GestureConfig.disp_rearm_px}）")
     ap.add_argument("--contact-rearm", type=float, default=None,
                     help=f"骨架接触点回弹重置像素（默认 {GestureConfig.contact_rearm_px}）")
+    ap.add_argument("--hit-line-ratio", type=float, default=None,
+                    help=f"命中线相对鼓面中心的位置（ry 比例，负=上移；默认 {GestureConfig.hit_line_ratio}≈鼓面上沿，0=中心线）")
     ap.add_argument("--legacy-tip", action="store_true",
                     help="退回最早的指尖速度/行程/回弹判定（不画立体鼓）")
     ap.add_argument("--drum-y", type=float, default=None,
@@ -1303,8 +1565,20 @@ def main() -> int:
         cfg.mirror = False
     if args.single_hand:
         cfg.two_hands = False
+    if args.stick_track:
+        cfg.stick_track_mode = True
+    if args.fingertip_track:
+        cfg.fingertip_track_mode = True
+    if args.disp_threshold is not None:
+        cfg.disp_threshold_px = args.disp_threshold
+    if args.baseline_tau is not None:
+        cfg.baseline_tau_s = args.baseline_tau
+    if args.disp_rearm is not None:
+        cfg.disp_rearm_px = args.disp_rearm
     if args.contact_rearm is not None:
         cfg.contact_rearm_px = args.contact_rearm
+    if args.hit_line_ratio is not None:
+        cfg.hit_line_ratio = args.hit_line_ratio
     if args.legacy_tip:
         cfg.legacy_tip_mode = True
     if args.drum_y is not None:

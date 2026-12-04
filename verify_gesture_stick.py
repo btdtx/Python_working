@@ -90,7 +90,7 @@ print("=" * 70)
 
 cfg = gd.GestureConfig()
 geo = geo_for_test()
-hit_y = geo["cy"] + cfg.stick_hit_offset_px
+hit_y = gd.hit_line_y(geo, cfg)
 print(f"几何: cy={geo['cy']:.1f} rx={geo['rx']:.1f} ry={geo['ry']:.1f} 命中线 y={hit_y:.1f}\n")
 
 # ---- 1. 握拳姿态检测 ----

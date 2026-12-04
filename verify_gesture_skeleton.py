@@ -76,7 +76,7 @@ def main() -> int:
     rec = gd.TapRecognizer(cfg)
     geo = gd.ellipse_geometry(np.zeros((480, 640, 3), np.uint8), 300.0, cfg)
     rec.set_geometry(geo)
-    hit_y = geo["cy"] + cfg.stick_hit_offset_px
+    hit_y = gd.hit_line_y(geo, cfg)
 
     def feed(y: float, t: int, hand: str = "right") -> list[dict]:
         _, acts = rec.process_contact(320.0, y, 0.95, t, hand=hand,
@@ -103,7 +103,35 @@ def main() -> int:
     check("state 输出骨架点集", len(sk.get("points", [])) == 21, str(sk)[:120])
     check("state 输出接触点索引", sk.get("contact_index") == 12)
 
-    # 6. 绘制叠加不报错
+    # 6. 命中线随 hit_line_ratio 上移：浅敲（鼓面上沿附近轻压）即可触发
+    cfg_shallow = gd.GestureConfig(hit_line_ratio=-0.6, contact_rearm_px=10)
+    rec_s = gd.TapRecognizer(cfg_shallow)
+    rec_s.set_geometry(geo)
+    hy = gd.hit_line_y(geo, cfg_shallow)
+    center_line = gd.hit_line_y(geo, gd.GestureConfig(hit_line_ratio=0.0))
+    check("命中线位于鼓面中心线上方", hy < center_line - 20,
+          f"{hy:.1f} vs 中心线 {center_line:.1f}")
+    # 浅敲：手悬停在鼓面上沿（椭圆顶附近），轻压约 26px 越过命中线即触发；
+    # 旧配置（线在中心 432）需要把接触点压进鼓面约 64px 才触发。
+    rest_y = geo["cy"] - geo["ry"] + 6.0          # 悬停位置 ≈ 鼓面上沿
+    press_y = rest_y + 26.0
+    check("悬停位置低于新命中线（可武装）", rest_y < hy - cfg_shallow.contact_rearm_px,
+          f"{rest_y:.1f} < {hy - cfg_shallow.contact_rearm_px:.1f}")
+    rec_s.process_contact(320.0, rest_y, 0.95, 2000, hand="right",
+                          emit_patterns=False)
+    rec_s.process_contact(320.0, press_y, 0.95, 2030, hand="right",
+                          emit_patterns=False)
+    check("浅敲（未到鼓面中心）也算敲击", len(rec_s._taps) == 1,
+          f"从 {rest_y:.0f} 压到 {press_y:.0f}，命中线 {hy:.1f}")
+    rec_c = gd.TapRecognizer(gd.GestureConfig(hit_line_ratio=0.0))
+    rec_c.set_geometry(geo)
+    rec_c.process_contact(320.0, rest_y, 0.95, 3000, hand="right",
+                          emit_patterns=False)
+    rec_c.process_contact(320.0, press_y, 0.95, 3030, hand="right",
+                          emit_patterns=False)
+    check("ratio=0（旧中心线）下同一动作不触发", len(rec_c._taps) == 0)
+
+    # 7. 绘制叠加不报错
     ctl = gd.GestureController(cfg=cfg)
     ctl.recognizer = rec
     ctl._hand_contacts = {"right": c}
