@@ -1394,12 +1394,17 @@ class GestureController:
         # 拳事件判决：成拳确认 → 宽限期内另一手也成拳=大招，否则=攻击
         for hkey in list(self._fist_pending):
             since = self._fist_pending[hkey]
+            if hkey not in pose_info:
+                # 手在确认/宽限窗口内离开画面：不触发（姿态信息缺失），
+                # 留在 pending 里等缺席超时清理，或手回来继续判决
+                continue
             if now - since < cfg.fist_confirm_ms:
                 continue
             if hkey in self._fist_fired_hands:
                 continue
             other = next((k for k in self._fist_pending
-                          if k != hkey and now - self._fist_pending[k] >= 0
+                          if k != hkey and k in pose_info
+                          and now - self._fist_pending[k] >= 0
                           and now - self._fist_pending[k] <= cfg.fist_grace_ms + cfg.fist_confirm_ms), None)
             if other is not None and other not in self._fist_fired_hands:
                 actions.append(self._emit(
@@ -1413,7 +1418,7 @@ class GestureController:
                     "attack", now,
                     {"trigger": "fist", "hold_ms": now - since,
                      "hand": hkey, "tap_count": 0,
-                     "zone": pose_info[hkey].get("zone", "center")}, 0.95))
+                     "zone": "center"}, 0.95))
                 self._fist_fired_hands.add(hkey)
                 self._flash(pose_info[hkey]["x"], pose_info[hkey]["y"], "攻击", now)
 

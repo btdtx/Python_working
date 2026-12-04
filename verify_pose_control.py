@@ -258,6 +258,24 @@ def main() -> int:
     check("双拳不产 attack", "attack" not in all_actions, str(all_actions))
     check("双拳只触发一次大招", all_actions.count("finisher") == 1, str(all_actions))
 
+    # 拳手中途离画（200~400ms 窗口内）→ 不崩溃、不触发
+    ctl6 = gd.GestureController(cfg=gd.GestureConfig())
+    t = 60000
+    for _ in range(15):
+        ctl6._feed_pose({"right": entry("right", *rest_r),
+                         "left": entry("left", *rest_l)}, geo, t)
+        t += 33
+    state, acts = ctl6._feed_pose({"right": entry("right", 400, 300, fist=True),
+                                   "left": entry("left", *rest_l)}, geo, t)
+    t += 33
+    state, acts = ctl6._feed_pose({"left": entry("left", *rest_l)}, geo, t)  # 拳手离画
+    t += 33
+    for _ in range(12):                # 拳手缺席期间继续跑 ~400ms
+        state, acts = ctl6._feed_pose({"left": entry("left", *rest_l)}, geo, t)
+        t += 33
+    check("拳手中途离画不崩溃", True)   # 走到这里即未抛异常
+    check("拳手缺席不产出动作", names(acts) == [], str(names(acts)))
+
     # ---- 6. state 结构 ----
     print("\n[6] state 结构")
     state, _a = ctl5._feed_pose({"right": entry("right", *rest_r),
