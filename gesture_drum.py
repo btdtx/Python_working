@@ -128,6 +128,9 @@ class GestureConfig:
     # 无位置约束，只看食指相对 EMA 慢速基线的向下偏移量是否到位
     fingertip_track_mode: bool = True
 
+    # 握拳大招：任一手握拳并保持 fist_confirm_ms 触发一次 finisher，松开重置
+    fist_confirm_ms: int = 200
+
     # 立体鼓（太鼓达人风）可视化
     drum_depth_px: float = 26.0        # 鼓身厚度（画面像素）
     drum_hit_flash_ms: int = 350       # 命中涟漪 / 分区闪光持续时长
@@ -329,6 +332,23 @@ def compute_stick(landmarks, cfg: GestureConfig) -> dict:
         "gripped": gripped, "bent_fingers": bent, "fingers_bent": fingers_bent,
         "palm": palm, "wrist": wrist,
     }
+
+
+def is_fist(landmarks, cfg: GestureConfig) -> bool:
+    """握拳检测（判据与 compute_stick 一致）：≥min_fingers 根手指弯曲。
+
+    用于「握拳 = 大招」触发：任一手握拳并保持 fist_confirm_ms 即触发一次
+    finisher，松开后重置可再触发。握拳的手暂停食指位移判定。
+    """
+    pts = [(float(p[0]), float(p[1])) for p in landmarks]
+    wrist = pts[LMP_WRIST]
+    bent = 0
+    for mcp, _pip, _dip, tip_i in _FINGER_CHAINS:
+        d_root = _dist2d(pts[mcp], wrist)
+        d_tip = _dist2d(pts[tip_i], wrist)
+        if d_tip < d_root * cfg.stick_grip_ratio:
+            bent += 1
+    return bent >= cfg.stick_grip_min_fingers
 
 
 # --------------------------------------------------------------------------- 骨架接触判定
@@ -741,6 +761,24 @@ class TapRecognizer:
                 self._taps.clear()
                 return [ev]
 
+        # 1.5) R-R-L → attack；L-L-R → dodge（三击序列，2026-12-04 用户定案映射）
+        if len(side) >= 3:
+            trio = side[-3:]
+            seq = [ident(t) for t in trio]
+            if trio[-1].t_ms - trio[0].t_ms <= cfg.triple_window_ms:
+                if seq == ["right", "right", "left"]:
+                    ev = self._make_action("attack", trio, now_ms,
+                                           {"tap_hands": seq, "tap_count": 3,
+                                            "pattern": "RRL"})
+                    self._taps.clear()
+                    return [ev]
+                if seq == ["left", "left", "right"]:
+                    ev = self._make_action("dodge", trio, now_ms,
+                                           {"tap_hands": seq, "tap_count": 3,
+                                            "pattern": "LLR"})
+                    self._taps.clear()
+                    return [ev]
+
         # 2) 同一身份双击 → 转向（双手模式按鼓槌，单手模式按屏幕侧）
         if len(side) >= 2 and ident(side[-1]) == ident(side[-2]):
             pair = side[-2:]
@@ -753,29 +791,9 @@ class TapRecognizer:
                 self._taps = [t for t in self._taps if t.t_ms < pair[0].t_ms]
                 return [ev]
 
-        # 3) 中心区：次数 + 节奏决定 攻击/跳跃/闪避/大招
-        center = [t for t in self._taps if t.zone == "center"]
-        if len(center) >= 3 and center[-1].t_ms - center[-3].t_ms <= cfg.triple_window_ms:
-            trio = center[-3:]
-            intervals = [(trio[i + 1].t_ms - trio[i].t_ms) / 1000.0 for i in range(2)]
-            avg = sum(intervals) / len(intervals)
-            action = "finisher" if avg <= cfg.fast_interval_ms / 1000.0 else "dodge"
-            ev = self._make_action(action, trio, now_ms,
-                                   {"zone": "center", "tap_count": 3,
-                                    "intervals_ms": [int(v * 1000) for v in intervals],
-                                    "tempo": "fast" if action == "finisher" else "medium"})
-            self._taps.clear()
-            return [ev]
-        if len(center) >= 2:
-            # 等第三击；超过三连窗口仍只有两击，才落为跳跃
-            if now_ms - center[0].t_ms < cfg.triple_window_ms:
-                return []
-            pair = center[-2:]
-            ev = self._make_action("jump", pair, now_ms,
-                                   {"zone": "center", "tap_count": 2,
-                                    "intervals_ms": [pair[1].t_ms - pair[0].t_ms]})
-            self._taps = [t for t in self._taps if t.zone != "center"]
-            return [ev]
+        # 3) 中心三连已删除（2026-12-04 定案）：attack/dodge/finisher 分别由
+        #    RRL / LLR / 握拳承担；center 单击走兜底 attack，center 双击由
+        #    RL 同步跳覆盖。
 
         # 4) 两侧交替序列（不同身份）在窗口内：等第三击凑 forward，绝不落单击。
         if len(side) >= 2 and ident(side[-1]) != ident(side[-2]):
@@ -793,6 +811,20 @@ class TapRecognizer:
                                {"zone": tap.zone, "hand": tap.hand, "tap_count": 1})
         self._taps.clear()
         return [ev]
+
+    def ingest_fist(self, now_ms: int, hold_ms: int) -> list[dict]:
+        """握拳大招：直接产出 finisher 动作（不经 taps 消解，触发与否由调用方判定）。"""
+        self._event_id += 1
+        return [{
+            "schema": SCHEMA,
+            "type": "action",
+            "event_id": self._event_id,
+            "ts_ms": now_ms,
+            "action": "finisher",
+            "params": {"trigger": "fist", "hold_ms": hold_ms, "tap_count": 0,
+                       "zone": "center"},
+            "confidence": 1.0,
+        }]
 
     def _find_sync_pair(self, taps: list[Tap]) -> tuple[Tap, Tap] | None:
         """在 taps 中找一左手一右手、时间差 <= sync_window 的一对（任意区）。"""
@@ -990,6 +1022,8 @@ class GestureController:
         self._last_sticks: list = []               # (Stick, dy, armed) 供预览绘制
         self._track_cfg = StickTrackConfig()
         self._last_fingertips: dict[str, dict] = {}  # 食指尖位移判定显示信息
+        self._fist_since: int | None = None   # 握拳开始时刻（大招触发器）
+        self._fist_fired = False              # 本次握拳是否已触发
 
     def _init_detector(self) -> None:
         options = vision.HandLandmarkerOptions(
@@ -1052,7 +1086,7 @@ class GestureController:
             contact = compute_contact(pts, self.cfg)
             entry = {"x": tip.x * w, "y": tip.y * h, "score": score,
                      "hand": real, "index": i, "pts": pts,
-                     "contact": contact}
+                     "contact": contact, "fist": is_fist(pts, self.cfg)}
             if self.cfg.stick_mode:
                 entry["stick"] = compute_stick(pts, self.cfg)
             entries.append(entry)
@@ -1245,22 +1279,35 @@ class GestureController:
             feeds = {"single": best} if best else {}
 
         for hkey, e in feeds.items():
-            judge = self._stick_judges.get(hkey)
-            if judge is None:
-                judge = DisplacementJudge(self._judge_cfg(), hkey)
-                self._stick_judges[hkey] = judge
             x, y = e["x"], e["y"]
-            # 纯位移判定（2026-12-04 定案）：无虚拟鼓面、无 HIT 线、无位置约束——
-            # 只看食指相对 EMA 基线的向下偏移量是否到位。
-            inside = True
             # 分区按画面横向位置（不再依赖椭圆几何）
             nx = (x - geo["width"] / 2.0) / max(1.0, geo["width"] / 2.0)
             zone = ("left" if nx < -self.cfg.zone_split
                     else "right" if nx > self.cfg.zone_split else "center")
+
+            # 握拳 = 大招手势：该手暂停食指位移判定（握拳时指尖快速卷动，
+            # 不暂停会把出拳动作误判成敲击），并喂入大招触发器
+            if e.get("fist"):
+                self._last_fingertips[hkey] = {"x": x, "y": y, "dy": 0.0,
+                                               "armed": False, "inside": False,
+                                               "zone": zone, "fist": True}
+                if primary is None:
+                    primary = {"x": x, "y": y, "hand": hkey,
+                               "inside": False, "zone": zone}
+                continue
+
+            judge = self._stick_judges.get(hkey)
+            if judge is None:
+                judge = DisplacementJudge(self._judge_cfg(), hkey)
+                self._stick_judges[hkey] = judge
+            # 纯位移判定（2026-12-04 定案）：无虚拟鼓面、无 HIT 线、无位置约束——
+            # 只看食指相对 EMA 基线的向下偏移量是否到位。
+            inside = True
             fired, dy = judge.update(y, now, inside=inside)
             self._last_fingertips[hkey] = {"x": x, "y": y, "dy": dy,
                                            "armed": judge.st.armed,
-                                           "inside": inside, "zone": zone}
+                                           "inside": inside, "zone": zone,
+                                           "fist": False}
             self._hand_tips[hkey] = {"x": x, "y": y, "score": e["score"],
                                      "inside": inside, "zone": zone}
             if primary is None or (hkey != "single" and primary["hand"] == "single"):
@@ -1278,6 +1325,20 @@ class GestureController:
             if hkey not in feeds:
                 del self._last_fingertips[hkey]
 
+        # 握拳大招触发器：任一手握拳并保持 fist_confirm_ms → 一次 finisher；
+        # 松开后重置。握拳的手已暂停位移判定，不会与戳击互扰。
+        fist_hands = [k for k, e in feeds.items() if e.get("fist")]
+        if fist_hands:
+            if self._fist_since is None:
+                self._fist_since = now
+            hold = now - self._fist_since
+            if hold >= self.cfg.fist_confirm_ms and not self._fist_fired:
+                self._fist_fired = True
+                actions.extend(self.recognizer.ingest_fist(now, hold))
+        else:
+            self._fist_since = None
+            self._fist_fired = False
+
         if not feeds:
             state_name = STATE_NO_HAND
         elif fired_flag:
@@ -1286,7 +1347,7 @@ class GestureController:
             state_name = STATE_TRACKING
 
         # 每帧推进模式判决（tap 注入后等 decision_delay_ms 消解成动作）
-        actions = self.recognizer._flush_patterns(now)
+        actions.extend(self.recognizer._flush_patterns(now))
 
         state = {
             "ts_ms": now, "type": "state", "state": state_name,
@@ -1299,9 +1360,11 @@ class GestureController:
                         "rx": geo["rx"], "ry": geo["ry"]},
             "pending_taps": len(self.recognizer._taps),
             "multi_jump": 0,
+            "fist": bool(fist_hands),
             "fingertips": [
                 {"hand": k, "x": round(v["x"], 1), "y": round(v["y"], 1),
-                 "dy": round(v["dy"], 1), "armed": v["armed"]}
+                 "dy": round(v["dy"], 1), "armed": v["armed"],
+                 "fist": bool(v.get("fist"))}
                 for k, v in self._last_fingertips.items()
             ],
             "hit": self.recognizer._last_hit,
@@ -1369,6 +1432,13 @@ class GestureController:
             for hkey, v in self._last_fingertips.items():
                 base = hand_colors.get(hkey, (240, 240, 240))
                 tx, ty = int(v["x"]), int(v["y"])
+                if v.get("fist"):
+                    # 握拳 = 大招手势：实心方块标识，位移判定已暂停
+                    cv2.rectangle(out, (tx - 12, ty - 12), (tx + 12, ty + 12),
+                                  base, -1, cv2.LINE_AA)
+                    cv2.putText(out, f"{hkey} FIST", (tx + 16, ty - 12),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.5, base, 1, cv2.LINE_AA)
+                    continue
                 # EMA 基线短横线：食指相对它的向下偏移 dy 达到阈值即敲
                 cv2.line(out, (tx - 26, int(v["y"] - v["dy"])),
                          (tx + 26, int(v["y"] - v["dy"])),

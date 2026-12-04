@@ -225,5 +225,67 @@ check("画面左侧点击产出 left 动作", "left" in all_actions,
 out = ctl_f.draw_overlay(blank(), state)
 check("食指尖叠加渲染成功", out.shape == (480, 640, 3) and out.any())
 
+# ---- 6. 新动作映射：RRL=攻击 / LLR=闪避 / 握拳=大招 / 中心三连已删除 ----
+print("\n[6] 扩展动作映射（RRL/LLR/握拳）")
+rec2 = gd.TapRecognizer(gd.GestureConfig())
+rec2.set_geometry(geo)
+d2 = gd.GestureConfig().decision_delay_ms
+# R-R-L 三击 → attack（等判决延迟后 flush）
+for t_ms, hand in ((10000, "right"), (10150, "right"), (10300, "left")):
+    rec2.ingest_external_tap(gd.Tap(t_ms, "right" if hand == "right" else "left",
+                                    0.95, 320, 420, hand=hand), t_ms)
+acts = rec2._flush_patterns(10300 + d2)
+names = [a["action"] for a in acts]
+check("RRL 三击产出 attack", "attack" in names, str(names))
+# L-L-R 三击 → dodge
+for t_ms, hand in ((20000, "left"), (20150, "left"), (20300, "right")):
+    rec2.ingest_external_tap(gd.Tap(t_ms, hand, 0.95, 320, 420, hand=hand), t_ms)
+acts = rec2._flush_patterns(20300 + d2)
+names = [a["action"] for a in acts]
+check("LLR 三击产出 dodge", "dodge" in names, str(names))
+# 中心三连已删除：center 单击兜底 attack，不再产出 dodge/finisher
+for t_ms in (30000, 30150, 30300):
+    rec2.ingest_external_tap(gd.Tap(t_ms, "center", 0.95, 320, 420, hand="left"), t_ms)
+acts = rec2._flush_patterns(30300 + d2)
+names = [a["action"] for a in acts]
+check("center 三击不再产出 dodge/finisher", "dodge" not in names and "finisher" not in names,
+      str(names))
+
+# 握拳触发大招：合成握拳骨架 + 持续 200ms → finisher；握拳手不触发位移敲击
+ctl_g = gd.GestureController(cfg=gd.GestureConfig(fingertip_track_mode=True))
+# 合成握拳：腕(320,200)，四指 MCP 距腕约 60px，握拳时指尖卷回 MCP 附近（距腕≈68px，
+# 比值 68/60≈1.13 < 1.25 → 弯曲）
+fist_pts = [(320, 200)]
+for i, dx in enumerate((-30, -10, 10, 30)):
+    fist_pts.extend([(320 + dx, 260), (320 + dx, 262), (320 + dx, 264), (320 + dx, 268)])
+fist_pts = fist_pts[:21]
+while len(fist_pts) < 21:
+    fist_pts.append((320, 240))
+check("合成握拳骨架 is_fist=True", gd.is_fist(fist_pts, gd.GestureConfig()))
+open_pts = [(320, 200 - i * 30) for i in range(21)]      # 手指伸直向上
+check("合成张开手 is_fist=False", not gd.is_fist(open_pts, gd.GestureConfig()))
+entry_fist = {"x": 320.0, "y": 220.0, "score": 0.95, "hand": "right",
+              "index": 0, "pts": fist_pts, "contact": None, "fist": True}
+t = 30000
+all_acts = []
+for _ in range(10):  # 握拳持续 330ms > fist_confirm_ms
+    state, acts = ctl_g._feed_fingertip({"right": entry_fist}, geo, t)
+    all_acts.extend(acts)
+    t += 33
+names = [a["action"] for a in all_acts]
+check("握拳保持触发 finisher 大招", "finisher" in names, str(names))
+check("握拳手不产生位移敲击", all(a["action"] != "attack" for a in all_acts), str(names))
+# 松开（换成张开手）→ 大招触发器重置，再次握拳可再触发
+entry_open = {"x": 320.0, "y": 220.0, "score": 0.95, "hand": "right",
+              "index": 0, "pts": open_pts, "contact": None, "fist": False}
+state, _ = ctl_g._feed_fingertip({"right": entry_open}, geo, t)
+t += 33
+fired2 = 0
+for _ in range(10):
+    state, acts = ctl_g._feed_fingertip({"right": entry_fist}, geo, t)
+    fired2 += len([a for a in acts if a["action"] == "finisher"])
+    t += 33
+check("松开后再次握拳可再触发", fired2 >= 1, f"n={fired2}")
+
 print(f"\n结果：{PASS} 通过 / {FAIL} 失败")
 raise SystemExit(0 if FAIL == 0 else 1)

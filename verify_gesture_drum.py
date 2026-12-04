@@ -117,8 +117,8 @@ def main() -> int:
     acts += settle(rec, 1600)
     check("普通移动不触发", acts == [], str([a["action"] for a in acts]))
 
-    # 6. 双击中心 → 跳跃
-    run_case("双击中心 → jump", [("center", 1000), ("center", 1250)], "jump")
+    # 6. 双击中心（中心三连已删除，jump 由 RL 同时戳承担）→ 单击兜底 attack
+    run_case("双击中心 → attack（单击兜底）", [("center", 1000), ("center", 1250)], "attack")
 
     # 7. 双击左侧 → 左转，且不先报左移
     run_case("双击左侧 → turn_left", [("left", 1000), ("left", 1250)], "turn_left")
@@ -142,11 +142,9 @@ def main() -> int:
     names = [a["action"] for a in all_actions]
     check("左-右-左不触发前进", "forward" not in names, f"got {names}")
 
-    # 9. 中心三连快节奏 → 大招；中节奏 → 闪避
-    run_case("中心三连快速 → finisher",
-             [("center", 1000), ("center", 1150), ("center", 1300)], "finisher")
-    run_case("中心三连中速 → dodge",
-             [("center", 1000), ("center", 1300), ("center", 1600)], "dodge")
+    # 9. 中心三连已删除：attack/dodge/finisher 分别由 RRL/LLR/握拳承担
+    run_case("center 三击 → 单击兜底 attack",
+             [("center", 1000), ("center", 1150), ("center", 1300)], "attack")
 
     # 10. 事件结构
     rec = make_rec()
