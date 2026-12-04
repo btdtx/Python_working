@@ -40,6 +40,7 @@ class GestureBridge:
         "forward": (None, 1.20),
         "attack": ("attack", 0.06),
         "jump": ("jump", 0.22),
+        "crouch": ("down", 0.25),
         "dodge": ("dash", 0.12),
         "finisher": ("finisher", 0.12),
         "turn_left": ("left", 0.09),
@@ -120,6 +121,13 @@ class GestureBridge:
                 if game_action is None:
                     # forward 的方向在 apply() 时由 facing_provider 决定，这里先不写 holds
                     continue
+                # params.hold_ms 可覆盖默认时长（姿态控制的持续按住刷新用）
+                hold_ms = ge.params.get("hold_ms")
+                if hold_ms is not None:
+                    try:
+                        duration = max(0.05, float(hold_ms) / 1000.0)
+                    except (TypeError, ValueError):
+                        pass
                 self._holds[game_action] = ge.received_at + duration
 
     # ------------------------------------------------------------------ 消费

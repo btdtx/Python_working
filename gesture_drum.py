@@ -37,7 +37,8 @@ import mediapipe as mp
 import numpy as np
 from mediapipe.tasks import python as mp_python
 
-from stick_track import DisplacementJudge, StickTrackConfig, detect_sticks
+from stick_track import (DisplacementJudge, PoseTracker, StickTrackConfig,
+                         detect_sticks)
 from mediapipe.tasks.python import vision
 
 SCHEMA = "drumbeat.gesture.v1"
@@ -127,6 +128,27 @@ class GestureConfig:
     # 食指尖位移判定：**当前定案默认模式**（2026-12-04）——无虚拟鼓面、无 HIT 线、
     # 无位置约束，只看食指相对 EMA 慢速基线的向下偏移量是否到位
     fingertip_track_mode: bool = True
+
+    # ---- 连续姿态控制（2026-12-04 定案范式：手位置持续控制）----
+    # 走位：右手偏右=持续右走、左手偏左=持续左走、回中=停（自适应原点）
+    # 跳：双手快速上扬（脉冲）；蹲：双手保持下压（按住持续）
+    # 攻击：单手握拳；大招：双手握拳。旧戳击映射（R-L-R/RR/LL/RL/RRL/LLR）废弃，
+    # 用 --tap-mode 可回退。
+    pose_mode: bool = True
+    walk_offset_px: float = 70.0       # x 偏移超过此值开始走
+    walk_rearm_px: float = 40.0        # 回到原点附近此值内停走（迟滞，防抖）
+    pose_origin_tau_s: float = 1.5     # 原点 EMA 时间常数（仅靠近时跟随）
+    pose_entry_grace_ms: int = 300     # 手入画保护期：只建原点不触发
+    walk_refresh_ms: int = 120         # 走位按住刷新周期
+    walk_hold_ms: int = 260            # 每次刷新的按住时长（>刷新周期才连续）
+    jump_up_px: float = 55.0           # 双手上扬幅度（相对原点向上）
+    crouch_down_px: float = 45.0       # 双手下压幅度（相对原点向下）
+    crouch_release_ratio: float = 0.6  # 松蹲：任一手 dy 回落到阈值×此比例
+    jump_sync_window_ms: int = 150     # 双手上扬时刻差容忍
+    pose_rearm_px: float = 20.0        # 跳后双手回位距离（重新可跳）
+    crouch_refresh_ms: int = 150       # 蹲按住刷新周期
+    crouch_hold_ms: int = 300          # 蹲按住时长
+    fist_grace_ms: int = 150           # 单拳确认后等待另一手成拳的宽限
 
     # 握拳大招：任一手握拳并保持 fist_confirm_ms 触发一次 finisher，松开重置
     fist_confirm_ms: int = 200
@@ -1030,6 +1052,20 @@ class GestureController:
         self._fist_since: int | None = None   # 握拳开始时刻（大招触发器）
         self._fist_fired = False              # 本次握拳是否已触发
 
+        # ---- 连续姿态控制（pose_mode）状态 ----
+        self._pose: dict[str, PoseTracker] = {}      # 每手自适应原点
+        self._pose_enter: dict[str, int] = {}        # 每手入画时刻（保护期）
+        self._pose_seen: dict[str, int] = {}         # 每手最近可见时刻
+        self._fist_pending: dict[str, int] = {}      # hand -> 成拳确认时刻
+        self._fist_fired_hands: set[str] = set()     # 已消费过拳事件的手（松开重置）
+        self._walk_state: dict[str, str | None] = {} # 每手 walk 状态（迟滞）
+        self._walk_dir: str | None = None            # 当前走位方向
+        self._walk_next_refresh: int = 0             # 下次按住刷新时刻
+        self._crouch_next_refresh: int = 0           # 下次蹲按住刷新时刻
+        self._jump_fired = False                     # 本次上扬已触发跳
+        self._hand_up_since: dict[str, int | None] = {}  # hand -> 上扬开始时刻
+        self._last_hit_flash: dict | None = None     # 姿态模式触发闪光（可视化）
+
     def _init_detector(self) -> None:
         options = vision.HandLandmarkerOptions(
             base_options=mp_python.BaseOptions(model_asset_path=str(self._model_path)),
@@ -1266,12 +1302,265 @@ class GestureController:
 
     # ------------------------------------------------ 食指尖位移判定
     def _feed_fingertip(self, by_hand: dict, geo: dict, now: int) -> tuple[dict, list[dict]]:
-        """fingertip-track 主路径：双手食指尖 → EMA 位移判定 → 模式判决层。
+        """fingertip-track 主路径入口。
 
-        食指尖 = MediaPipe landmark 8，单一无歧义追踪点；判定机制与鼓棒
-        追踪完全一致（EMA 基线 + 偏移阈值 + 鼓面内约束 + 回弹重武装）。
-        骨架可视化照常保留。
+        pose_mode=True（2026-12-04 定案默认）：连续姿态控制——走停/跳蹲/握拳。
+        pose_mode=False：旧食指位移戳击判定（--tap-mode 回退）。
         """
+        if self.cfg.pose_mode:
+            return self._feed_pose(by_hand, geo, now)
+        return self._feed_fingertip_taps(by_hand, geo, now)
+
+    def _emit(self, action: str, now: int, params: dict,
+              conf: float = 0.95) -> dict:
+        """姿态模式直接产出桥接动作事件（不经 taps 消解）。"""
+        self.recognizer._event_id += 1
+        return {"schema": SCHEMA, "type": "action",
+                "event_id": self.recognizer._event_id, "ts_ms": now,
+                "action": action, "params": params, "confidence": conf}
+
+    def _flash(self, x: float, y: float, label: str, now: int) -> None:
+        """姿态模式触发可视化闪光。"""
+        self._last_hit_flash = {"x": x, "y": y, "label": label, "t_ms": now}
+        self.recognizer._last_hit = {"x": x, "y": y, "zone": "center",
+                                     "hand": "", "t_ms": now}
+
+    def _feed_pose(self, by_hand: dict, geo: dict, now: int) -> tuple[dict, list[dict]]:
+        """连续姿态控制主路径（2026-12-04 用户定案映射）：
+
+        - 右手偏右 = 角色持续右走；左手偏左 = 持续左走；回中 = 停
+        - 双手快速上扬 = 起跳（脉冲，回位后可再跳）
+        - 双手保持下压 = 持续下蹲（按住保持，回位站起）
+        - 单手握拳 = 攻击；双手握拳 = 大招（成拳确认 + 宽限期内另一手也成拳则大招）
+        - 握拳的手暂停走位/跳蹲贡献（出拳动作不影响位移通道）
+        - 手入画保护期 pose_entry_grace_ms：只建原点不触发
+        """
+        cfg = self.cfg
+        actions: list[dict] = []
+
+        if cfg.two_hands:
+            feeds = {k: e for k, e in by_hand.items() if k in ("left", "right")}
+        else:
+            best = max(by_hand.values(), key=lambda e: e["score"]) if by_hand else None
+            feeds = {"single": best} if best else {}
+
+        # ---- 每手：入画/缺席管理、原点追踪、握拳状态机 ----
+        pose_info: dict[str, dict] = {}
+        for hkey in list(self._pose_seen):
+            if hkey not in feeds and now - self._pose_seen[hkey] > 400:
+                # 缺席超 400ms：原点与状态清零（回来重新入画保护）
+                self._pose.pop(hkey, None)
+                self._pose_enter.pop(hkey, None)
+                self._pose_seen.pop(hkey, None)
+                self._fist_pending.pop(hkey, None)
+                self._fist_fired_hands.discard(hkey)
+                self._walk_state.pop(hkey, None)
+                self._hand_up_since.pop(hkey, None)
+
+        fist_hands: set[str] = set()
+        for hkey, e in feeds.items():
+            x, y = e["x"], e["y"]
+            fist = bool(e.get("fist"))
+            if fist:
+                fist_hands.add(hkey)
+            if hkey not in self._pose_seen:
+                self._pose_seen[hkey] = now
+                self._pose_enter[hkey] = now
+            self._pose_seen[hkey] = now
+
+            tracker = self._pose.get(hkey)
+            if tracker is None:
+                tracker = PoseTracker(tau_s=cfg.pose_origin_tau_s,
+                                      freeze_x_px=cfg.walk_offset_px,
+                                      freeze_y_px=max(cfg.jump_up_px,
+                                                      cfg.crouch_down_px),
+                                      hand=hkey)
+                self._pose[hkey] = tracker
+            dx, dy = tracker.update(x, y, now)
+
+            in_grace = now - self._pose_enter.get(hkey, now) < cfg.pose_entry_grace_ms
+            pose_info[hkey] = {"x": x, "y": y, "dx": dx, "dy": dy,
+                               "fist": fist, "grace": in_grace,
+                               "score": e.get("score", 0.9)}
+
+            # ---- 握拳状态机 ----
+            if fist:
+                if hkey not in self._fist_pending:
+                    self._fist_pending[hkey] = now
+            else:
+                self._fist_pending.pop(hkey, None)
+                self._fist_fired_hands.discard(hkey)
+
+        # 拳事件判决：成拳确认 → 宽限期内另一手也成拳=大招，否则=攻击
+        for hkey in list(self._fist_pending):
+            since = self._fist_pending[hkey]
+            if now - since < cfg.fist_confirm_ms:
+                continue
+            if hkey in self._fist_fired_hands:
+                continue
+            other = next((k for k in self._fist_pending
+                          if k != hkey and now - self._fist_pending[k] >= 0
+                          and now - self._fist_pending[k] <= cfg.fist_grace_ms + cfg.fist_confirm_ms), None)
+            if other is not None and other not in self._fist_fired_hands:
+                actions.append(self._emit(
+                    "finisher", now,
+                    {"trigger": "fist", "hold_ms": now - min(since, self._fist_pending[other]),
+                     "hands": [other, hkey], "tap_count": 0, "zone": "center"}, 1.0))
+                self._fist_fired_hands.update({hkey, other})
+                self._flash(pose_info[hkey]["x"], pose_info[hkey]["y"], "大招", now)
+            elif now - since >= cfg.fist_confirm_ms + cfg.fist_grace_ms:
+                actions.append(self._emit(
+                    "attack", now,
+                    {"trigger": "fist", "hold_ms": now - since,
+                     "hand": hkey, "tap_count": 0,
+                     "zone": pose_info[hkey].get("zone", "center")}, 0.95))
+                self._fist_fired_hands.add(hkey)
+                self._flash(pose_info[hkey]["x"], pose_info[hkey]["y"], "攻击", now)
+
+        # ---- 走位：右手偏右=右走，左手偏左=左走（迟滞），双手冲突=停 ----
+        walk_right = walk_left = False
+        for hkey, info in pose_info.items():
+            if info["fist"] or info["grace"]:
+                self._walk_state[hkey] = None
+                continue
+            dx = info["dx"]
+            state = self._walk_state.get(hkey)
+            if state == "right":
+                if dx <= cfg.walk_rearm_px:
+                    self._walk_state[hkey] = None
+                else:
+                    walk_right = True
+            elif state == "left":
+                if dx >= -cfg.walk_rearm_px:
+                    self._walk_state[hkey] = None
+                else:
+                    walk_left = True
+            else:
+                if hkey == "right" and dx >= cfg.walk_offset_px:
+                    self._walk_state[hkey] = "right"
+                    walk_right = True
+                elif hkey == "left" and dx <= -cfg.walk_offset_px:
+                    self._walk_state[hkey] = "left"
+                    walk_left = True
+                # 右手偏左 / 左手偏右：无语义，不动作
+        if walk_right and walk_left:
+            walk_right = walk_left = False   # 冲突（双手分开）：停
+
+        new_dir = "right" if walk_right else "left" if walk_left else None
+        if new_dir != self._walk_dir:
+            self._walk_dir = new_dir
+            self._walk_next_refresh = 0       # 方向变化立即刷新
+        if new_dir and now >= self._walk_next_refresh:
+            hand = "right" if new_dir == "right" else "left"
+            actions.append(self._emit(
+                new_dir, now,
+                {"hold_ms": cfg.walk_hold_ms, "hand": hand, "mode": "pose",
+                 "dx": round(pose_info.get(hand, {}).get("dx", 0.0), 1)}))
+            self._walk_next_refresh = now + cfg.walk_refresh_ms
+
+        # ---- 跳/蹲：双手 y 通道（非拳、非保护期的手才参与）----
+        up_hands: list[str] = []
+        down_hands: list[str] = []
+        for hkey, info in pose_info.items():
+            if info["fist"] or info["grace"]:
+                self._hand_up_since[hkey] = None
+                continue
+            if info["dy"] <= -cfg.jump_up_px:
+                if self._hand_up_since.get(hkey) is None:
+                    self._hand_up_since[hkey] = now
+                up_hands.append(hkey)
+            else:
+                self._hand_up_since[hkey] = None
+            if info["dy"] >= cfg.crouch_down_px:
+                down_hands.append(hkey)
+
+        # 跳：双手都在上扬位（各自上扬开始时刻差 ≤ 窗口）→ 脉冲一次
+        if (not self._jump_fired and len(up_hands) == 2
+                and self._hand_up_since.get(up_hands[0]) is not None
+                and self._hand_up_since.get(up_hands[1]) is not None
+                and abs(self._hand_up_since[up_hands[0]]
+                        - self._hand_up_since[up_hands[1]]) <= cfg.jump_sync_window_ms):
+            self._jump_fired = True
+            actions.append(self._emit(
+                "jump", now, {"mode": "pose", "hands": sorted(up_hands),
+                              "dy": [round(-pose_info[k]["dy"], 1) for k in up_hands]},
+                0.95))
+            self._flash(pose_info[up_hands[0]]["x"], pose_info[up_hands[0]]["y"],
+                        "跳", now)
+        if self._jump_fired and not up_hands and all(
+                abs(pose_info[k]["dy"]) < cfg.pose_rearm_px
+                for k in pose_info if not pose_info[k]["fist"]):
+            self._jump_fired = False          # 双手回位 → 重新可跳
+
+        # 蹲：双手保持下压 → 持续刷新按住；任一手回落 → 站起
+        crouching = (len(down_hands) == 2
+                     and all(not pose_info[k]["fist"] and not pose_info[k]["grace"]
+                             for k in down_hands))
+        if crouching and now >= self._crouch_next_refresh:
+            actions.append(self._emit(
+                "crouch", now,
+                {"mode": "pose", "hands": sorted(down_hands),
+                 "hold_ms": cfg.crouch_hold_ms,
+                 "dy": [round(pose_info[k]["dy"], 1) for k in down_hands]}))
+            self._crouch_next_refresh = now + cfg.crouch_refresh_ms
+        elif not crouching:
+            self._crouch_next_refresh = 0     # 站起后下次蹲立即刷新
+
+        # ---- 显示信息 ----
+        for hkey, info in pose_info.items():
+            self._last_fingertips[hkey] = {
+                "x": info["x"], "y": info["y"], "dy": info["dy"], "dx": info["dx"],
+                "armed": True, "inside": True,
+                "zone": "center", "fist": info["fist"], "grace": info["grace"],
+                "origin": (self._pose[hkey].st.origin_x, self._pose[hkey].st.origin_y)
+                if self._pose[hkey].ready else None,
+            }
+            self._hand_tips[hkey] = {"x": info["x"], "y": info["y"],
+                                     "score": info["score"],
+                                     "inside": True, "zone": "center"}
+        for hkey in list(self._last_fingertips):
+            if hkey not in pose_info:
+                del self._last_fingertips[hkey]
+
+        oneshot = any(a["action"] in ("attack", "finisher", "jump") for a in actions)
+        state_name = (STATE_NO_HAND if not feeds
+                      else STATE_COOLDOWN if oneshot
+                      else STATE_TRACKING)
+
+        state = {
+            "ts_ms": now, "type": "state", "state": state_name,
+            "hand": next(iter(feeds)) if feeds else None,
+            "tip": ({"x": list(feeds.values())[0]["x"],
+                     "y": list(feeds.values())[0]["y"],
+                     "inside": True, "zone": "center"} if feeds else None),
+            "ellipse": {"cx": geo["cx"], "cy": geo["cy"],
+                        "rx": geo["rx"], "ry": geo["ry"]},
+            "pending_taps": 0,
+            "multi_jump": 0,
+            "fist": bool(fist_hands),
+            "pose": {
+                "walk": self._walk_dir,
+                "crouch": crouching,
+                "jump_fired": self._jump_fired,
+                "hands": [
+                    {"hand": k, "x": round(v["x"], 1), "y": round(v["y"], 1),
+                     "dx": round(v["dx"], 1), "dy": round(v["dy"], 1),
+                     "fist": v["fist"], "grace": v["grace"]}
+                    for k, v in pose_info.items()
+                ],
+            },
+            "fingertips": [
+                {"hand": k, "x": round(v["x"], 1), "y": round(v["y"], 1),
+                 "dy": round(v["dy"], 1), "armed": True,
+                 "fist": bool(v.get("fist"))}
+                for k, v in self._last_fingertips.items()
+            ],
+            "hit": self.recognizer._last_hit,
+        }
+        return state, actions
+
+    def _feed_fingertip_taps(self, by_hand: dict, geo: dict, now: int) -> tuple[dict, list[dict]]:
+        """旧食指位移戳击路径（--tap-mode 回退用，逻辑不变）。"""
         actions: list[dict] = []
         fired_flag = False
         primary = None
@@ -1438,13 +1727,31 @@ class GestureController:
                 base = hand_colors.get(hkey, (240, 240, 240))
                 tx, ty = int(v["x"]), int(v["y"])
                 if v.get("fist"):
-                    # 握拳 = 大招手势：实心方块标识，位移判定已暂停
+                    # 握拳 = 攻击/大招手势：实心方块标识，走位/跳蹲已暂停
                     cv2.rectangle(out, (tx - 12, ty - 12), (tx + 12, ty + 12),
                                   base, -1, cv2.LINE_AA)
                     cv2.putText(out, f"{hkey} FIST", (tx + 16, ty - 12),
                                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, base, 1, cv2.LINE_AA)
                     continue
-                # EMA 基线短横线：食指相对它的向下偏移 dy 达到阈值即敲
+                origin = v.get("origin")
+                if origin and self.cfg.pose_mode:
+                    # 姿态模式：画自适应原点十字 + 原点到指尖的偏移线
+                    ox, oy = int(origin[0]), int(origin[1])
+                    cv2.drawMarker(out, (ox, oy), (180, 180, 180),
+                                   cv2.MARKER_CROSS, 14, 1, cv2.LINE_AA)
+                    cv2.line(out, (ox, oy), (tx, ty),
+                             (150, 150, 150), 1, cv2.LINE_AA)
+                    if v.get("grace"):
+                        cv2.putText(out, f"{hkey} ...", (tx + 12, ty - 12),
+                                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, base, 1)
+                        continue
+                    cv2.circle(out, (tx, ty), 11, base, 2, cv2.LINE_AA)
+                    cv2.putText(out,
+                                f"{hkey} dx={v.get('dx', 0.0):+.0f} dy={v['dy']:+.0f}",
+                                (tx + 12, ty - 12), cv2.FONT_HERSHEY_SIMPLEX,
+                                0.5, base, 1, cv2.LINE_AA)
+                    continue
+                # 旧模式：EMA 基线短横线 + dy 标注
                 cv2.line(out, (tx - 26, int(v["y"] - v["dy"])),
                          (tx + 26, int(v["y"] - v["dy"])),
                          (200, 200, 200), 1, cv2.LINE_AA)
@@ -1499,6 +1806,29 @@ class GestureController:
         cv2.putText(out, f"state={state.get('state')}  taps={state.get('pending_taps')}"
                     + (f"  段数={multi}/{self.cfg.max_multi_jump}" if multi else ""),
                     (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (240, 240, 240), 2)
+        if self.cfg.pose_mode:
+            # 姿态模式状态行：走位方向 / 下蹲 / 握拳
+            pose = state.get("pose") or {}
+            bits = []
+            if pose.get("walk"):
+                bits.append(f"走={pose['walk']}")
+            if pose.get("crouch"):
+                bits.append("蹲")
+            if pose.get("jump_fired"):
+                bits.append("跳(待回位)")
+            if pose.get("fist"):
+                bits.append("拳")
+            if bits:
+                cv2.putText(out, "  ".join(bits), (12, 58),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.8, (90, 220, 120), 2)
+            flash = self._last_hit_flash
+            if flash and _now_ms() - flash["t_ms"] < 300:
+                fx, fy = int(flash["x"]), int(flash["y"])
+                age = (_now_ms() - flash["t_ms"]) / 300.0
+                cv2.circle(out, (fx, fy), int(14 + 30 * age), (120, 230, 255),
+                           2, cv2.LINE_AA)
+                cv2.putText(out, flash["label"], (fx + 16, fy - 16),
+                            cv2.FONT_HERSHEY_SIMPLEX, 0.7, (120, 230, 255), 2)
         cv2.putText(out, "q: quit   s: save frame", (12, out.shape[0] - 12),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (200, 200, 200), 2)
         with self._last_lock:
@@ -1522,6 +1852,7 @@ class GestureController:
         _capture_dir.mkdir(exist_ok=True)
         last_auto_cap = 0
         mode_name = ("鼓棒追踪模式（无 MediaPipe）" if self.cfg.stick_track_mode
+                     else "连续姿态控制（走停/跳蹲/握拳）" if self.cfg.pose_mode
                      else "食指尖位移模式（无鼓面）" if self.cfg.fingertip_track_mode
                      else "骨架接触模式")
         print(f"[gesture] {mode_name} "
@@ -1614,6 +1945,14 @@ def main() -> int:
                     help="真实鼓棒追踪：无标记线段检测双棒 + 位移量敲击判定（跳过 MediaPipe）")
     ap.add_argument("--fingertip-track", action="store_true",
                     help="食指尖位移判定：MediaPipe 取食指尖，EMA 基线偏移超阈即敲（骨架可视化保留）")
+    ap.add_argument("--tap-mode", action="store_true",
+                    help="回退旧戳击映射（食指位移=敲击 + R-L-R/RR/LL/RL 序列）；默认为连续姿态控制")
+    ap.add_argument("--walk-offset", type=float, default=None,
+                    help=f"姿态控制：走位 x 偏移阈值 px（默认 {GestureConfig.walk_offset_px}）")
+    ap.add_argument("--jump-up", type=float, default=None,
+                    help=f"姿态控制：双手上扬跳阈值 px（默认 {GestureConfig.jump_up_px}）")
+    ap.add_argument("--crouch-down", type=float, default=None,
+                    help=f"姿态控制：双手下压蹲阈值 px（默认 {GestureConfig.crouch_down_px}）")
     ap.add_argument("--disp-threshold", type=float, default=None,
                     help=f"棒尖向下偏移触发阈值 px（默认 {GestureConfig.disp_threshold_px}）")
     ap.add_argument("--baseline-tau", type=float, default=None,
@@ -1647,6 +1986,14 @@ def main() -> int:
         cfg.stick_track_mode = True
     if args.fingertip_track:
         cfg.fingertip_track_mode = True
+    if args.tap_mode:
+        cfg.pose_mode = False
+    if args.walk_offset is not None:
+        cfg.walk_offset_px = args.walk_offset
+    if args.jump_up is not None:
+        cfg.jump_up_px = args.jump_up
+    if args.crouch_down is not None:
+        cfg.crouch_down_px = args.crouch_down
     if args.disp_threshold is not None:
         cfg.disp_threshold_px = args.disp_threshold
     if args.baseline_tau is not None:

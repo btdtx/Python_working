@@ -162,3 +162,57 @@ class DisplacementJudge:
         elif not st.armed and dy <= cfg.rearm_px:
             st.armed = True
         return fired, dy
+
+
+@dataclass
+class _PoseState:
+    origin_x: float | None = None
+    origin_y: float | None = None
+    last_ms: int = -10_000
+
+
+class PoseTracker:
+    """单手自适应原点追踪（连续姿态控制用）。
+
+    原点 = 手的「中间位置」参考。EMA 慢速跟随，但**只在手靠近原点时更新**：
+    手偏移超过冻结距离后原点停住——否则持续偏移走位时原点会慢慢漂过去，
+    走着走着就"回中"了。松手回中后原点恢复跟随，坐姿/机位变化自适应。
+    """
+
+    def __init__(self, cfg: "StickTrackConfig | None" = None,
+                 tau_s: float = 1.5, freeze_x_px: float = 70.0,
+                 freeze_y_px: float = 60.0, hand: str = "") -> None:
+        self.cfg = cfg
+        self.hand = hand
+        self.tau_s = tau_s
+        self.freeze_x_px = freeze_x_px
+        self.freeze_y_px = freeze_y_px
+        self.st = _PoseState()
+
+    def reset(self) -> None:
+        self.st = _PoseState()
+
+    @property
+    def ready(self) -> bool:
+        return self.st.origin_x is not None
+
+    def update(self, x: float, y: float, now_ms: int) -> tuple[float, float]:
+        """喂入指尖位置，返回相对原点的偏移 (dx, dy)。原点近则跟随、远则冻结。"""
+        st = self.st
+        if st.origin_x is None:
+            st.origin_x, st.origin_y = x, y
+            st.last_ms = now_ms
+            return 0.0, 0.0
+        dt = float(np.clip(now_ms - st.last_ms, 4, 200))
+        st.last_ms = now_ms
+        dx = x - st.origin_x
+        dy = y - st.origin_y
+        alpha = 1.0 - math.exp(-dt / (self.tau_s * 1000.0))
+        # 原点只在手靠近时跟随（冻结机制），偏移走位/举蹲时不漂移
+        if abs(dx) < self.freeze_x_px:
+            st.origin_x += alpha * (x - st.origin_x)
+        if abs(dy) < self.freeze_y_px:
+            st.origin_y += alpha * (y - st.origin_y)
+        dx = x - st.origin_x
+        dy = y - st.origin_y
+        return dx, dy

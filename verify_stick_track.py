@@ -178,7 +178,7 @@ check("鼓棒叠加渲染成功", out.shape == (480, 640, 3) and out.any())
 
 # ---- 5. 食指尖位移判定（fingertip-track，无 MediaPipe 合成测试）----
 print("\n[5] 食指尖位移判定集成（无鼓面、纯位移、zone 按画面位置）")
-cfg_f = gd.GestureConfig(fingertip_track_mode=True)
+cfg_f = gd.GestureConfig(fingertip_track_mode=True, pose_mode=False)  # 旧戳击路径回归
 ctl_f = gd.GestureController(cfg=cfg_f)
 
 
@@ -271,7 +271,7 @@ check("center 三击不再产出 dodge/finisher", "dodge" not in names and "fini
       str(names))
 
 # 握拳触发大招：合成握拳骨架 + 持续 200ms → finisher；握拳手不触发位移敲击
-ctl_g = gd.GestureController(cfg=gd.GestureConfig(fingertip_track_mode=True))
+ctl_g = gd.GestureController(cfg=gd.GestureConfig(fingertip_track_mode=True, pose_mode=False))  # 旧路径回归
 # 合成握拳：腕(320,200)，四指 MCP 距腕约 60px，握拳时指尖卷回 MCP 附近（距腕≈68px，
 # 比值 68/60≈1.13 < 1.25 → 弯曲）
 fist_pts = [(320, 200)]
