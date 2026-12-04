@@ -804,9 +804,14 @@ class TapRecognizer:
             if not self._taps:
                 return []
 
-        # 5) 单击兜底
+        # 5) 单击兜底（2026-12-04 用户定案：按手身份走位——右手戳=角色右移，
+        #    左手戳=角色左移，与手伸到画面哪个分区无关）
         tap = self._taps[-1]
-        action = {"left": "left", "right": "right", "center": "attack"}[tap.zone]
+        if cfg.two_hands and tap.hand in ("left", "right"):
+            action = tap.hand          # 右手→right，左手→left
+        else:
+            # 单手模式 / 身份未知（hand="single"）：回退按画面分区，center 兜底 attack
+            action = {"left": "left", "right": "right", "center": "attack"}[tap.zone]
         ev = self._make_action(action, [tap], now_ms,
                                {"zone": tap.zone, "hand": tap.hand, "tap_count": 1})
         self._taps.clear()
@@ -1516,7 +1521,10 @@ class GestureController:
         _capture_dir = Path(__file__).resolve().parent / "output"
         _capture_dir.mkdir(exist_ok=True)
         last_auto_cap = 0
-        print(f"[gesture] {'鼓棒追踪模式（无 MediaPipe）' if self.cfg.stick_track_mode else '骨架接触模式'} "
+        mode_name = ("鼓棒追踪模式（无 MediaPipe）" if self.cfg.stick_track_mode
+                     else "食指尖位移模式（无鼓面）" if self.cfg.fingertip_track_mode
+                     else "骨架接触模式")
+        print(f"[gesture] {mode_name} "
               f"模型={self._model_path} 摄像头={self.cfg.camera_index} "
               f"UDP={self.cfg.udp_host}:{self.cfg.udp_port} 自动截图目录={_capture_dir}")
         try:

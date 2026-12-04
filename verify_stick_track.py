@@ -204,11 +204,13 @@ for y in (355, 360, 440, 445, 430) + (430,) * 15:
     all_actions.extend(a["action"] for a in acts)
     t += 33
 check("食指尖快挥产出动作（无位置约束）", fired_n >= 1, f"actions={fired_n}")
-check("画面中央点击产出 attack", "attack" in all_actions, str(all_actions))
+check("右手单击产出 right（手身份优先于画面分区，中区也是右移）",
+      "right" in all_actions, str(all_actions))
 check("食指尖命中记录生成", ctl_f.recognizer._last_hit is not None)
 check("state 含 fingertips 字段",
       any(d.get("hand") == "right" for d in state.get("fingertips") or []))
-# zone 按画面横向位置划分（不依赖椭圆）：左侧 x=80 → left
+# 单击按手身份（2026-12-04 定案）：右手戳=右移，与手在画面哪个分区无关。
+# 右手在画面最左侧（x=80）点击 → 仍产出 right（角色右移）
 ctl_f.recognizer._taps.clear()
 ctl_f.recognizer._flush_patterns(t)
 t += 2000
@@ -220,7 +222,24 @@ for y in (355, 360, 440, 445, 430) + (430,) * 15:
     fired_n += len(acts)
     all_actions.extend(a["action"] for a in acts)
     t += 33
-check("画面左侧点击产出 left 动作", "left" in all_actions,
+check("右手单击产出 right（按手身份，不看画面分区）", "right" in all_actions,
+      f"actions={fired_n} {all_actions}")
+check("右手单击不产出 left", "left" not in all_actions, str(all_actions))
+
+# 左手单击（画面右侧 x=560）→ left（同样按手身份）
+t += 2000
+ctl_f.recognizer._taps.clear()
+ctl_f.recognizer._flush_patterns(t)
+ctl_f._stick_judges["left"] = stt.DisplacementJudge(ctl_f._judge_cfg(), "left")
+ctl_f._stick_judges["left"].st.baseline = 350.0
+fired_n = 0
+all_actions = []
+for y in (355, 360, 440, 445, 430) + (430,) * 15:
+    state, acts = ctl_f._feed_fingertip({"left": fingertip_entry(560, y)}, geo, t)
+    fired_n += len(acts)
+    all_actions.extend(a["action"] for a in acts)
+    t += 33
+check("左手单击产出 left（按手身份）", "left" in all_actions,
       f"actions={fired_n} {all_actions}")
 out = ctl_f.draw_overlay(blank(), state)
 check("食指尖叠加渲染成功", out.shape == (480, 640, 3) and out.any())

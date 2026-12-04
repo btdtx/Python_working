@@ -84,12 +84,13 @@ def main() -> int:
         check("jump 含双手身份", set(p.get("hands", [])) == {"left", "right"}, str(p))
         check("首跳段数=1", p.get("multi_jump") == 1, str(p))
 
-    # 2) 单槌中心敲 → attack（不误判同步）
+    # 2) 单槌中心敲 → left（2026-12-04 定案：单击按手身份，左手=左移）
+    #    同时验证不误判同步
     rec = make_rec()
     feed_tap(rec, "left", "center", 1000)
     acts = flush_after(rec, 1120)
-    check("单槌中心敲 → attack 不误判同步",
-          [a["action"] for a in acts] == ["attack"],
+    check("左槌中心敲 → left（按手身份）且不误判同步",
+          [a["action"] for a in acts] == ["left"],
           str([a["action"] for a in acts]))
 
     # 3) 双槌同步但时间差超窗 → 不判 sync jump（可能落普通双击 jump）
@@ -169,7 +170,8 @@ def main() -> int:
         rec.process_tip(rec.geo["cx"], rec.geo["cy"] - 20, 0.9, t,
                         hand="right", emit_patterns=False)
     acts = flush_after(rec, 1120)
-    check("右槌悬停不误触发", [x["action"] for x in acts] == ["attack"],
+    check("左槌单击按手身份产出 left，右槌悬停不误触发",
+          [x["action"] for x in acts] == ["left"],
           str([x["action"] for x in acts]))
 
     print("\n" + "=" * 78)
